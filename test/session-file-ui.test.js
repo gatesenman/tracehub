@@ -68,6 +68,9 @@ describe('renderer wires the session-file entry', () => {
     assert.match(js, /sessionFileListProfiles/);
     assert.match(js, /sessionFileSave/);
     assert.match(js, /session-file-window-reopen/);
+    assert.match(js, /maybeContinueSessionReopen/);
+    assert.match(js, /restorePlanSummary/);
+    assert.match(js, /continueButtonLabel/);
   });
 });
 
@@ -88,3 +91,98 @@ describe('renderer wires the session-file entry', () => {
     assert.equal(ok.canPreview, true);
     assert.equal(ok.text, '请选择配置');
   });
+
+describe('session-file reopen plan copy and continue offer', () => {
+  it('summarizes eligible totals, this batch and remaining instead of calling a clipped batch the full set', () => {
+    const plan = {
+      via: 'session-file-window-reopen',
+      eligibleUrlCount: 614,
+      totalWindows: 30,
+      urlCount: 200,
+      windowCount: 9,
+      remaining: 414,
+      offset: 0,
+      skippedNonHttp: 2,
+      needsSecondConfirm: true,
+      maxUrls: 200,
+    };
+    const text = ui.restorePlanSummary(plan);
+    assert.match(text, /全部可恢复 614/);
+    assert.match(text, /30 个窗口/);
+    assert.match(text, /本批将打开 200/);
+    assert.match(text, /其余 414/);
+    assert.doesNotMatch(text, /^共 200 个可恢复网址/);
+    assert.equal(ui.shouldOfferNextSessionReopen(plan, { ok: true, plan }), true);
+    assert.match(ui.continueSessionReopenText(plan), /还剩 414/);
+    assert.match(ui.continueSessionReopenText(plan), /本批最多 200/);
+  });
+
+  it('computes a resume offset from already attempted tabs and stops at the first unopened one', () => {
+    const s = {
+      source: 'session-file',
+      windows: [
+        { tabs: [
+          { url: 'https://a.example/', restoreStatus: 'opened' },
+          { url: 'https://b.example/', restoreStatus: 'failed' },
+          { url: 'chrome://settings/' },
+          { url: 'https://c.example/' },
+          { url: 'https://d.example/', restoreStatus: 'opened' },
+        ] },
+      ],
+    };
+    const r = ui.resumeOffsetFromSnapshot(s);
+    assert.equal(r.eligibleUrlCount, 4);
+    assert.equal(r.offset, 2);
+    assert.equal(r.remaining, 2);
+    assert.equal(ui.continueButtonLabel(r), '继续打开剩余 2 个网址…');
+    assert.equal(ui.shouldOfferNextSessionReopen({ remaining: 0, via: 'session-file-window-reopen' }, { ok: true }), false);
+  });
+});
+
+describe('session-file restore origin and pin honesty', () => {
+  it('warns when reopening a locked or last-session snapshot and notes pins that will not stay pinned', () => {
+    const locked = { source: 'session-file', origin: { locked: true, stale: true } };
+    assert.match(ui.restoreOriginWarning(locked), /不是此刻页签条/);
+    assert.match(ui.restoreOriginWarning({ source: 'session-file', origin: { lastSession: true } }), /上次会话/);
+    assert.match(ui.restoreOriginWarning({ source: 'session-file', origin: { racy: true } }), /仍在变化/);
+    assert.equal(ui.restoreOriginWarning({ source: 'extension', origin: { stale: true } }), '');
+    const note = ui.restoreLimitsNote({ pinnedRecorded: 3, groupRecorded: 2 });
+    assert.match(note, /3 个固定页签/);
+    assert.match(note, /不会保持固定/);
+    assert.match(note, /2 个带分组/);
+    const plan = {
+      via: 'session-file-window-reopen',
+      eligibleUrlCount: 40,
+      totalWindows: 2,
+      urlCount: 40,
+      windowCount: 2,
+      remaining: 0,
+      pinnedRecorded: 3,
+      needsSecondConfirm: true,
+      secondConfirmText: '即将按窗口打开 40 个网址。',
+    };
+    const text = ui.largeReopenConfirmText(plan, locked);
+    assert.match(text, /不是此刻页签条/);
+    assert.match(text, /3 个固定页签/);
+  });
+});
+
+describe('session-file tab restore status labels', () => {
+  it('labels already opened, failed, and remaining session-file tabs honestly', () => {
+    const s = {
+      source: 'session-file',
+      windows: [{ tabs: [
+        { url: 'https://a.example/', restoreStatus: 'opened' },
+        { url: 'https://b.example/', restoreStatus: 'failed' },
+        { url: 'https://c.example/' },
+      ] }],
+    };
+    assert.deepEqual(ui.tabRestoreStatusLabel(s.windows[0].tabs[0], s), { text: '已打开', tone: 'ok' });
+    assert.deepEqual(ui.tabRestoreStatusLabel(s.windows[0].tabs[1], s), { text: '打开失败', tone: 'fail' });
+    assert.deepEqual(ui.tabRestoreStatusLabel(s.windows[0].tabs[2], s), { text: '未打开（可继续）', tone: 'muted' });
+    const fresh = { source: 'session-file', windows: [{ tabs: [{ url: 'https://a.example/' }] }] };
+    assert.equal(ui.tabRestoreStatusLabel(fresh.windows[0].tabs[0], fresh), null);
+    const ext = { source: 'extension', windows: [{ tabs: [{ url: 'https://a.example/', restoreStatus: 'failed' }] }] };
+    assert.deepEqual(ui.tabRestoreStatusLabel(ext.windows[0].tabs[0], ext), { text: '恢复失败', tone: 'fail' });
+  });
+});

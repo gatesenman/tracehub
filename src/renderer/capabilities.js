@@ -85,6 +85,19 @@
     return '这是根据浏览历史打开网址，不是恢复浏览器里当前已打开的页签，也不会恢复窗口、分组、固定或登录状态。将使用系统默认浏览器打开（最多 30 个）。若要尽量读取当时已打开的页签，可用「从会话文件读取」（无需扩展，可能是旧档）。要更接近实时的页签、按分组恢复和按页签关闭，需要安装并配对 Chrome / Edge 扩展。';
   }
 
+  function historySessionCountLabel(visitCount, uniqueUrlCount) {
+    const visits = Number(visitCount) || 0;
+    const urls = Number(uniqueUrlCount) || 0;
+    return `${visits} 次访问，${urls} 个网址`;
+  }
+
+  function continueHistoryOpenText(plan) {
+    const remaining = (plan && plan.remaining) || 0;
+    const cap = (plan && plan.limit) || 30;
+    const next = Math.min(remaining, cap);
+    return `已请系统默认浏览器打开网址。还剩 ${remaining} 个历史网址，是否继续打开下一批（最多 ${next} 个）？这不是恢复当时窗口、分组或登录状态。`;
+  }
+
   function extensionSetupSteps() {
     return quickInstallSteps();
   }
@@ -152,6 +165,8 @@
     describeBridge,
     bridgeChipText,
     historySessionDisclaimer,
+    historySessionCountLabel,
+    continueHistoryOpenText,
     extensionSetupSteps,
     quickInstallSteps,
     pairingSucceeded,

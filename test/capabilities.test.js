@@ -214,3 +214,13 @@ describe('live-tab permission prompt (install / first launch)', () => {
     assert.match(nsh, /不会替你安装或改动浏览器扩展/);
   });
 });
+
+describe('today/history session count and continue copy', () => {
+  it('distinguishes visit count from unique URLs and offers a remaining batch honestly', () => {
+    assert.equal(cap.historySessionCountLabel(40, 12), '40 次访问，12 个网址');
+    const text = cap.continueHistoryOpenText({ remaining: 25, limit: 30 });
+    assert.match(text, /还剩 25/);
+    assert.match(text, /最多 25/);
+    assert.match(text, /不是恢复当时窗口/);
+  });
+});

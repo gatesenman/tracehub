@@ -125,3 +125,119 @@ describe('session-file window reopen and argument safety', () => {
     assert.match(result.message, /不是扩展按布局恢复/);
   });
 });
+
+function bulkSnap(windowSizes, { unsafeAt } = {}) {
+  let n = 0;
+  const windows = windowSizes.map((size, windowIndex) => {
+    const tabs = [];
+    for (let i = 0; i < size; i += 1) {
+      const id = 'row' + n;
+      n += 1;
+      tabs.push({ id, url: 'https://bulk.example/' + id });
+    }
+    return { windowIndex, tabs };
+  });
+  if (unsafeAt != null) {
+    const [wi, ti] = unsafeAt;
+    windows[wi].tabs.splice(ti, 0, { id: 'unsafe', url: 'https://user:pass@unsafe.example/' });
+  }
+  return { source: 'session-file', browserId: 'chrome', profile: 'Default', windows };
+}
+
+describe('session-file reopen plan counts and batched continue', () => {
+  it('reports eligible totals honestly when a 200 cap clips a large snapshot', () => {
+    // Model the documented Windows Edge Default case: many windows, more than 200 http(s) tabs.
+    const sizes = Array.from({ length: 30 }, (_, i) => (i === 0 ? 35 : 20)); // 35+29*20 = 615
+    const plan = reopen.planWindowReopen(bulkSnap(sizes), { maxUrls: 200 });
+    assert.equal(plan.eligibleUrlCount, 615);
+    assert.equal(plan.totalWindows, 30);
+    assert.equal(plan.urlCount, 200);
+    assert.equal(plan.offset, 0);
+    assert.equal(plan.nextOffset, 200);
+    assert.equal(plan.remaining, 415);
+    assert.equal(plan.skippedLimit, 415);
+    assert.equal(plan.hasMore, true);
+    assert.ok(plan.windowCount < 30);
+    assert.ok(plan.remainingWindows >= 1);
+    assert.match(plan.secondConfirmText, /全部可恢复 615/);
+    assert.match(plan.secondConfirmText, /还剩 415/);
+    // First-batch windowCount is only the windows actually in this batch.
+    const firstBatchUrls = plan.windows.reduce((n, w) => n + w.urls.length, 0);
+    assert.equal(firstBatchUrls, 200);
+  });
+
+  it('continues from offset mid-window and does not reopen already taken URLs', () => {
+    const snap204 = bulkSnap([80, 80, 44]);
+    const first = reopen.planWindowReopen(snap204, { maxUrls: 200, offset: 0 });
+    assert.equal(first.urlCount, 200);
+    assert.equal(first.eligibleUrlCount, 204);
+    assert.equal(first.remaining, 4);
+    assert.equal(first.windows[2].clipped, true);
+    assert.equal(first.windows[2].urls.length, 40);
+    const rest = reopen.planWindowReopen(snap204, { maxUrls: 200, offset: first.nextOffset });
+    assert.equal(rest.offset, 200);
+    assert.equal(rest.urlCount, 4);
+    assert.equal(rest.remaining, 0);
+    assert.equal(rest.hasMore, false);
+    assert.equal(rest.windows.length, 1);
+    assert.equal(rest.windows[0].resumed, true);
+    assert.equal(rest.windows[0].windowIndex, 2);
+    assert.deepEqual(rest.windows[0].tabRowIds, ['row200', 'row201', 'row202', 'row203']);
+    const firstIds = first.windows.flatMap((w) => w.tabRowIds);
+    const restIds = rest.windows.flatMap((w) => w.tabRowIds);
+    assert.equal(new Set([...firstIds, ...restIds]).size, 204);
+    assert.ok(firstIds.every((id) => !restIds.includes(id)));
+  });
+
+  it('offset past the end yields an empty batch rather than repeating the first URLs', () => {
+    const plan = reopen.planWindowReopen(bulkSnap([10, 10]), { maxUrls: 200, offset: 20 });
+    assert.equal(plan.eligibleUrlCount, 20);
+    assert.equal(plan.urlCount, 0);
+    assert.equal(plan.remaining, 0);
+    assert.equal(plan.windows.length, 0);
+    assert.equal(plan.hasMore, false);
+  });
+});
+
+describe('session-file reopen command-line length split', () => {
+  it('splits a single window into multiple launches when the argument list would be too long', async () => {
+    const long = 'https://bulk.example/' + 'a'.repeat(80);
+    const tabs = Array.from({ length: 40 }, (_, i) => ({ id: 'L' + i, url: long + i }));
+    const plan = reopen.planWindowReopen({ windows: [{ windowIndex: 0, tabs }] }, { maxUrls: 200 });
+    const built = reopen.buildSessionReopenLaunches({
+      browserId: 'chrome',
+      exe: 'C:\\\\Program Files\\\\Google\\\\Chrome\\\\Application\\\\chrome.exe',
+      profile: 'Default',
+      plan,
+      maxLaunchChars: 800,
+    });
+    assert.equal(built.ok, true);
+    assert.ok(built.launches.length >= 2, 'expected split, got ' + built.launches.length);
+    assert.equal(built.splitForArgLength, true);
+    assert.match(built.limitation, /命令行长度/);
+    const totalUrls = built.launches.reduce((n, l) => n + l.args.filter((a) => /^https:/.test(a)).length, 0);
+    assert.equal(totalUrls, 40);
+    for (const l of built.launches) {
+      assert.ok(reopen.measureLaunchCommandChars(l.exe, l.args) <= 800 || l.urlCount === 1);
+      assert.ok(l.args.includes('--new-window'));
+    }
+    const result = await reopen.runSessionReopenLaunches(built, async () => ({ ok: true }));
+    assert.equal(result.ok, true);
+    assert.equal(result.opened, 40);
+    assert.equal(result.splitForArgLength, true);
+    assert.match(result.message, /次启动/);
+    assert.match(result.message, /不会回到同一个窗口/);
+  });
+
+  it('does not split small windows under the default budget', () => {
+    const plan = reopen.planWindowReopen(snap());
+    const built = reopen.buildSessionReopenLaunches({
+      browserId: 'chrome',
+      exe: '/usr/bin/google-chrome',
+      profile: 'Default',
+      plan,
+    });
+    assert.equal(built.launches.length, 2);
+    assert.equal(built.splitForArgLength, false);
+  });
+});

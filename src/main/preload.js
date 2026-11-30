@@ -66,7 +66,7 @@ contextBridge.exposeInMainWorld('api', {
   markReadLaterDone: (url, done) => ipcRenderer.invoke('readlater:done', { url, done }),
   removeReadLater: (url) => ipcRenderer.invoke('readlater:remove', url),
   sessionPreview: (fromMs, toMs, browser) => ipcRenderer.invoke('session:preview', { fromMs, toMs, browser }),
-  sessionRestore: (urls) => ipcRenderer.invoke('session:restore', { urls }),
+  sessionRestore: (urls, opts) => ipcRenderer.invoke('session:restore', { urls, offset: opts && opts.offset }),
   revisitInsights: () => ipcRenderer.invoke('insights:revisits'),
   indexStats: () => ipcRenderer.invoke('index:stats'),
   rangeReport: (days, browser) => ipcRenderer.invoke('report:range', { days, browser }),

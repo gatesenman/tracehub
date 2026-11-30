@@ -17,6 +17,7 @@ const ai = require('./ai');
 const { startBridge, registerSnapshotIpc } = require('./snapshot-service');
 const { isSqliteFile, restoreDatabase } = require('./backup');
 const { openHttpUrlList } = require('../shared/open-urls');
+const { shouldApplyLoginItemSettings } = require('../shared/login-item');
 const { domainOf } = require('./store');
 
 // The thumbnail worker renders pages in an offscreen window; offscreen
@@ -36,6 +37,9 @@ if (launchFlags.userData) {
   process.env.TRACEHUB_USER_DATA = launchFlags.userData;
   app.setPath('userData', launchFlags.userData);
 }
+// Any explicitly isolated userData (self-test, --user-data-dir, TRACEHUB_USER_DATA)
+// must not write the installed app's OS login item.
+const isolatedUserData = !!launchFlags.userData;
 if (launchFlags.selfTest) {
   process.env.TRACEHUB_SELFTEST = '1';
   process.env.TRACEHUB_DISABLE_SYNC = '1';
@@ -120,8 +124,13 @@ function createWindow(hidden = false) {
 // Register/unregister the app as an OS login item. Only meaningful for the
 // packaged app — in dev it would register the bare electron binary.
 function applyAutoLaunch() {
-  if (!app.isPackaged) return;
-  const enabled = !!config.get().autoLaunch;
+  if (!shouldApplyLoginItemSettings({
+    isPackaged: !!(app && app.isPackaged),
+    selfTest: !!(launchFlags && launchFlags.selfTest) || process.env.TRACEHUB_SELFTEST === '1',
+    smoke: process.env.TRACEHUB_SMOKE === '1',
+    isolatedUserData,
+  })) return;
+  const enabled = !!(config && config.get && config.get().autoLaunch);
   app.setLoginItemSettings({
     openAtLogin: enabled,
     openAsHidden: true,
@@ -689,6 +698,7 @@ function registerIpc() {
       bridgeEnabled: c.bridgeEnabled !== false,
       bridgePort: c.bridgePort || 17862,
       bridgeToken: c.bridgeToken || '',
+      configLoadError: (config && typeof config.getLoadError === 'function') ? (config.getLoadError() || '') : '',
     };
   };
   ipcMain.handle('config:get', async () => publicConfig());
@@ -770,7 +780,7 @@ function registerIpc() {
   // -------- session restore --------
   ipcMain.handle('session:preview', async (_e, { fromMs, toMs, browser }) =>
     store.sessionUrls(fromMs, toMs, browser || null));
-  ipcMain.handle('session:restore', async (_e, { urls }) => {
+  ipcMain.handle('session:restore', async (_e, { urls, offset }) => {
     return openHttpUrlList(urls, async (url) => {
       try {
         await shell.openExternal(url);
@@ -778,7 +788,7 @@ function registerIpc() {
       } catch (e) {
         return { ok: false, error: e.message || String(e) };
       }
-    }, { limit: 30, delayMs: 250 });
+    }, { limit: 30, delayMs: 250, offset: offset || 0 });
   });
 
   // -------- insights --------

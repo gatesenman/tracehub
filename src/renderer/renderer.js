@@ -2336,7 +2336,11 @@ function buildTodaySessions(day, tl) {
       doms.appendChild(dn);
     });
     row.appendChild(doms);
-    row.appendChild(el('span', 'count-badge', `${s.items.length} 条`));
+    const uniqueN = new Set(s.items.map((it) => it.url).filter((u) => /^https?:/i.test(u || ''))).size;
+    const countLabel = (window.TraceHubCapabilities && window.TraceHubCapabilities.historySessionCountLabel)
+      ? window.TraceHubCapabilities.historySessionCountLabel(s.items.length, uniqueN)
+      : `${s.items.length} 次访问，${uniqueN} 个网址`;
+    row.appendChild(el('span', 'count-badge', countLabel));
     const btn = withIcon(el('button', 'mini-btn'), 'refresh', ' 重开本段', { size: 12 });
     btn.onclick = () => openSessionRange(s.from, s.to + 60000, `${day} ${fmtTime(s.from)} - ${fmtTime(s.to)}`);
     row.appendChild(btn);
@@ -2417,6 +2421,35 @@ function maybeBlackholeToast(over, minutes) {
 
 // ------------------------- session restore ---------------------------------
 let sessionUrls = [];
+let sessionOpenOffset = 0;
+
+async function openHistoryUrlBatch(urls, offset, confirmFirst) {
+  const list = urls || [];
+  const n = list.length;
+  const remainingAll = Math.max(0, n - (offset || 0));
+  const cap = Math.min(remainingAll, 30);
+  if (!cap) { toast('没有剩余可打开的历史网址'); return { ok: false, remaining: 0 }; }
+  if (confirmFirst) {
+    const msg = (remainingAll > 30
+      ? `将用系统默认浏览器打开 30 个历史网址（还剩 ${remainingAll} 个，共 ${n} 个）。其余可在本批之后继续打开。`
+      : `将用系统默认浏览器打开 ${cap} 个历史网址。`)
+      + '这不是恢复当前已打开的页签，也不会恢复分组或登录状态。是否继续？';
+    if (!(await askConfirm(msg, '打开'))) return { ok: false, cancelled: true };
+  }
+  const r = await hub.sessionRestore(list, { offset: offset || 0 });
+  const resultMsg = (r && r.message) ? r.message : `已请系统默认浏览器打开 ${(r && r.opened) || 0} 个网址`;
+  setStatus(resultMsg);
+  toast(resultMsg);
+  if (r && r.hasMore) {
+    const capab = window.TraceHubCapabilities;
+    const moreText = capab && capab.continueHistoryOpenText
+      ? capab.continueHistoryOpenText(r)
+      : `还剩 ${r.remaining} 个历史网址，是否继续打开下一批？`;
+    const more = await askConfirm(moreText, '打开下一批');
+    if (more) return openHistoryUrlBatch(list, r.nextOffset, false);
+  }
+  return r;
+}
 
 async function openSessionModal(day, hour) {
   const base = new Date(`${day}T00:00:00`);
@@ -2436,10 +2469,12 @@ async function openSessionModal(day, hour) {
 async function openSessionRange(fromMs, toMs, label) {
   const pages = await hub.sessionPreview(fromMs, toMs, state.browserFilter || null);
   sessionUrls = pages.map((p) => p.url).filter((u) => /^https?:/i.test(u));
+  sessionOpenOffset = 0;
   const disc = (window.TraceHubCapabilities && window.TraceHubCapabilities.historySessionDisclaimer())
     || '这是根据浏览历史打开网址，不是恢复当前已打开的页签。';
+  const remainNote = sessionUrls.length > 30 ? '超出 30 个的可在本批之后继续打开。' : '';
   document.getElementById('sessionInfo').textContent =
-    `${label} 共 ${sessionUrls.length} 个历史网址（最多打开 30 个）。` + disc;
+    `${label} 共 ${sessionUrls.length} 个不重复历史网址（本批最多打开 30 个）。` + remainNote + disc;
   const list = document.getElementById('sessionList');
   list.innerHTML = '';
   for (const p of pages.slice(0, 50)) {
@@ -3285,6 +3320,12 @@ async function openSnapshotDetail(id) {
   const addBtn = (label, fn, cls) => { const b = el('button', cls || '', label); b.onclick = fn; bar.appendChild(b); return b; };
   const ui2 = sessionFileUi();
   addBtn(ui2 ? ui2.restoreButtonLabel(s) : (s.source === 'session-file' ? '按窗口重新打开网址…' : '按组恢复…'), () => beginRestore(s, null));
+  if (s.source === 'session-file' && ui2 && ui2.resumeOffsetFromSnapshot) {
+    const resume = ui2.resumeOffsetFromSnapshot(s);
+    if (resume.offset > 0 && resume.remaining > 0) {
+      addBtn(ui2.continueButtonLabel(resume), () => beginRestore(s, null, false, resume.offset));
+    }
+  }
   if (s.source !== 'session-file') addBtn('恢复时跳过重复项…', () => beginRestore(s, null, true));
   addBtn('用默认浏览器打开网址…', () => openSnapshotUrlsInDefaultBrowser(s));
   const closeLabel = (s.closeStatus === 'partial' || s.closeStatus === 'failed') ? '重试关闭这些页签…' : '确认后关闭这些页签…';
@@ -3336,9 +3377,13 @@ async function openSnapshotDetail(id) {
       if (t.pinned) title.prepend(el('span', 'pill pin', '固定'));
       if (t.hiddenDup) title.appendChild(el('span', 'pill', '重复'));
       if (!t.restorable) title.appendChild(el('span', 'pill', '不可恢复'));
-      if (t.restoreStatus === 'queued') title.appendChild(el('span', 'pill', '等待扩展执行'));
-      if (t.restoreStatus === 'failed') title.appendChild(el('span', 'pill fail', '恢复失败'));
-      if (t.restoreStatus === 'opened') title.appendChild(el('span', 'pill ok', '已打开'));
+      const status = (ui2 && ui2.tabRestoreStatusLabel) ? ui2.tabRestoreStatusLabel(t, s) : null;
+      if (status) title.appendChild(el('span', 'pill' + (status.tone ? ' ' + status.tone : ''), status.text));
+      else {
+        if (t.restoreStatus === 'queued') title.appendChild(el('span', 'pill', '等待扩展执行'));
+        if (t.restoreStatus === 'failed') title.appendChild(el('span', 'pill fail', '恢复失败'));
+        if (t.restoreStatus === 'opened') title.appendChild(el('span', 'pill ok', '已打开'));
+      }
       if (t.restoreStatus === 'failed' && t.restoreError) title.appendChild(el('div', 'muted', t.restoreError));
       title.appendChild(sub);
       if (t.summary || t.purpose) title.appendChild(el('div', 'muted', [t.purpose, t.summary].filter(Boolean).join(' · ')));
@@ -3359,7 +3404,7 @@ async function runSnapAI(s, includeBody) {
 }
 
 
-async function openSnapshotUrlsInDefaultBrowser(s) {
+async function openSnapshotUrlsInDefaultBrowser(s, offset = 0, confirmFirst = true) {
   const urls = [];
   for (const w of (s.windows || [])) {
     for (const tab of (w.tabs || [])) {
@@ -3369,13 +3414,23 @@ async function openSnapshotUrlsInDefaultBrowser(s) {
   if (!urls.length) { toast('没有可打开的 http(s) 网址'); return; }
   const cap = window.TraceHubCapabilities;
   const note = cap ? cap.historySessionDisclaimer() : '将用系统默认浏览器打开这些网址，不会恢复窗口、分组或登录状态。';
-  const ok = await askConfirm(
-    note + ` 快照中共 ${urls.length} 个网址，本次最多打开 30 个。不会把页签标记为“已由扩展恢复”。`,
-    '用默认浏览器打开'
-  );
-  if (!ok) return;
-  const r = await hub.sessionRestore(urls);
+  const remainingAll = Math.max(0, urls.length - (offset || 0));
+  if (confirmFirst) {
+    const ok = await askConfirm(
+      note + ` 快照中共 ${urls.length} 个网址，本次最多打开 ${Math.min(30, remainingAll)} 个。不会把页签标记为“已由扩展恢复”，也不是按窗口恢复。`,
+      '用默认浏览器打开'
+    );
+    if (!ok) return;
+  }
+  const r = await hub.sessionRestore(urls, { offset: offset || 0 });
   toast(r.message || `已请系统默认浏览器打开 ${r.opened || 0} 个网址`);
+  if (r && r.hasMore) {
+    const moreText = cap && cap.continueHistoryOpenText
+      ? cap.continueHistoryOpenText(r)
+      : `还剩 ${r.remaining} 个网址，是否继续打开下一批？`;
+    const more = await askConfirm(moreText, '打开下一批');
+    if (more) await openSnapshotUrlsInDefaultBrowser(s, r.nextOffset, false);
+  }
 }
 
 async function beginClose(s) {
@@ -3415,15 +3470,19 @@ async function confirmClose() {
   if (id) await openSnapshotDetail(id);
 }
 
-async function beginRestore(s, group, skipDuplicates = false) {
-  const planWrap = await hub.snapshotRestorePlan({ id: s.id, group, skipDuplicates, batchSize: 8, offset: 0 });
+async function beginRestore(s, group, skipDuplicates = false, offset = 0) {
+  const planWrap = await hub.snapshotRestorePlan({ id: s.id, group, skipDuplicates, batchSize: 8, offset: offset || 0 });
   if (!planWrap.ok) { toast(planWrap.error || '无法准备恢复'); return; }
   const plan = planWrap.plan;
-  snapState.restorePlan = { id: s.id, group, skipDuplicates, offset: 0, plan };
+  snapState.restorePlan = { id: s.id, group, skipDuplicates, offset: offset || 0, plan, snapshot: s };
   const ui = sessionFileUi();
   let extNote = '';
   if (s.source === 'session-file') {
     extNote = ' ' + ((ui && ui.restoreHonesty(s)) || plan.limitation || '');
+    if (ui && ui.restoreOriginWarning) {
+      const warn = ui.restoreOriginWarning(s);
+      if (warn) extNote += ' ' + warn;
+    }
   } else {
     try {
       const st = await hub.bridgeStatus();
@@ -3434,11 +3493,14 @@ async function beginRestore(s, group, skipDuplicates = false) {
     } catch (e) { /* ignore */ }
   }
   const planTotal = plan.total != null ? plan.total : (plan.urlCount || 0);
+  const sessionSummary = (s.source === 'session-file' && ui && ui.restorePlanSummary)
+    ? `将按窗口重新打开「${s.title}」中的网址。` + ui.restorePlanSummary(plan)
+    : `将按窗口重新打开「${s.title}」中的网址：共 ${planTotal} 个可恢复网址（${plan.windowCount || 0} 个窗口）。` + (plan.needsSecondConfirm ? ' 数量较多，确认后还会再问一次。' : '');
   document.getElementById('snapRestoreInfo').textContent =
     (s.source === 'session-file'
-      ? `将按窗口重新打开「${s.title}」中的网址：共 ${planTotal} 个可恢复网址（${plan.windowCount || 0} 个窗口）。` + (plan.needsSecondConfirm ? ' 数量较多，确认后还会再问一次。' : '')
+      ? sessionSummary
       : `将恢复「${s.title}」${group ? '中的分组「' + group + '」' : ''}：共 ${planTotal} 个可恢复网址，本批打开 ${(plan.batch && plan.batch.length) || 0} 个（默认每批 8 个，不会一次全部打开）。`) +
-    (plan.skipped ? ` 已跳过 ${plan.skipped} 个网址（上限截断 ${plan.skippedLimit || 0} 个）。` : '') +
+    (s.source === 'session-file' ? '' : (plan.skipped ? ` 已跳过 ${plan.skipped} 个网址（上限截断 ${plan.skippedLimit || 0} 个）。` : '')) +
     (plan.unrestorableSkipped ? `另有 ${plan.unrestorableSkipped} 个内部页无法自动打开。` : '') +
     (s.source === 'session-file' ? '' : (plan.limitation || '')) + extNote;
   document.getElementById('snapRestoreModal').classList.remove('hidden');
@@ -3451,7 +3513,7 @@ async function confirmRestore() {
   const ui = sessionFileUi();
   let largeConfirmed = false;
   if (plan.via === 'session-file-window-reopen' && ui && ui.needsLargeReopenConfirm(plan)) {
-    const go = await askConfirm(ui.largeReopenConfirmText(plan), '仍然打开');
+    const go = await askConfirm(ui.largeReopenConfirmText(plan, ctx.snapshot), '仍然打开');
     if (!go) { toast('已取消打开'); return; }
     largeConfirmed = true;
   }
@@ -3466,13 +3528,36 @@ async function confirmRestore() {
   if (r.ok && r.plan) {
     snapState.restorePlan = {
       ...ctx,
-      offset: r.plan.nextOffset,
+      offset: r.plan.nextOffset != null ? r.plan.nextOffset : ctx.offset,
       plan: r.plan,
       commandId: r.commandId || null,
       waitingAck: !!r.pending,
     };
   }
   if (ctx.id) await openSnapshotDetail(ctx.id);
+  if (r.ok && r.via === 'session-file-window-reopen') await maybeContinueSessionReopen(r);
+}
+
+async function maybeContinueSessionReopen(result) {
+  const ui = sessionFileUi();
+  const ctx = snapState.restorePlan;
+  if (!ui || !ui.shouldOfferNextSessionReopen || !ctx) return;
+  const plan = (result && result.plan) || ctx.plan;
+  if (!ui.shouldOfferNextSessionReopen(plan, result)) return;
+  const more = await askConfirm(ui.continueSessionReopenText(plan), '打开下一批');
+  if (!more) return;
+  const nextOffset = plan.nextOffset || 0;
+  const r = await hub.snapshotRestoreBatch({
+    id: ctx.id, group: ctx.group, skipDuplicates: ctx.skipDuplicates,
+    batchSize: 8, offset: nextOffset, confirmed: true, largeConfirmed: true,
+  });
+  if (!r.ok) { toast(r.error || r.message || '下一批打开失败'); return; }
+  toast(r.message || '已按窗口请目标浏览器打开下一批网址。这不是扩展按布局恢复。');
+  if (r.plan) {
+    snapState.restorePlan = { ...ctx, offset: r.plan.nextOffset, plan: r.plan, waitingAck: false };
+  }
+  if (ctx.id) await openSnapshotDetail(ctx.id);
+  if (r.ok) await maybeContinueSessionReopen(r);
 }
 
 async function maybeContinueRestoreAfterAck(commandResult) {
@@ -3646,6 +3731,10 @@ async function maybePromptLiveTabPermission() {
 
 async function maybeOnboard() {
   const cfg = await hub.getConfig();
+  if (cfg.configLoadError) {
+    toast(cfg.configLoadError);
+    return;
+  }
   if (cfg.onboardingCompleted) return;
   const browsers = await hub.detectBrowsers();
   const box = document.getElementById('onboardBrowsers');
@@ -3932,20 +4021,9 @@ async function init() {
   document.getElementById('sessCancel').onclick = () =>
     document.getElementById('sessionModal').classList.add('hidden');
   document.getElementById('sessOpen').onclick = async () => {
-    const n = (typeof sessionUrls !== 'undefined' && sessionUrls) ? sessionUrls.length : 0;
-    const cap = Math.min(n, 30);
-    const msg = (n > 30
-      ? `将用系统默认浏览器打开 30 个历史网址（共 ${n} 个，超出上限的不会自动打开）。`
-      : `将用系统默认浏览器打开 ${cap} 个历史网址。`)
-      + '这不是恢复当前已打开的页签，也不会恢复分组或登录状态。是否继续？';
-    if (!(await askConfirm(msg, '打开'))) return;
     document.getElementById('sessionModal').classList.add('hidden');
     setStatus('正在请系统默认浏览器打开网址…');
-    const r = await hub.sessionRestore(sessionUrls);
-    const extra = n > 30 ? `（已截断，未打开 ${n - 30} 个）` : '';
-    const resultMsg = ((r && r.message) ? r.message : `已请系统默认浏览器打开 ${(r && r.opened) || 0} 个网址`) + extra;
-    setStatus(resultMsg);
-    toast(resultMsg);
+    await openHistoryUrlBatch(sessionUrls, sessionOpenOffset, true);
   };
   document.getElementById('btnSync').onclick = async () => {
     setStatus('正在同步…');

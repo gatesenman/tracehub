@@ -79,12 +79,14 @@
     return Number(n) >= 30;
   }
 
-  function largeReopenConfirmText(plan) {
+  function largeReopenConfirmText(plan, snapshot) {
     const n = (plan && (plan.urlCount || plan.total)) || 0;
     const w = (plan && plan.windowCount) || 0;
-    return plan && plan.secondConfirmText
+    const base = plan && plan.secondConfirmText
       ? plan.secondConfirmText
       : `即将一次性按窗口打开 ${n} 个网址（${w} 个窗口）。数量较多，需要再次确认后才会启动浏览器。无法恢复分组、固定、登录或表单。`;
+    const extra = [restoreOriginWarning(snapshot), restoreLimitsNote(plan)].filter(Boolean).join(' ');
+    return extra ? `${base} ${extra}` : base;
   }
 
   function restoreHonesty(snapshot) {
@@ -92,6 +94,25 @@
       return '将按窗口在目标浏览器中重新打开网址，不能恢复标签分组、固定状态、窗口位置、登录状态、未提交表单或滚动位置。这不是扩展按布局恢复。';
     }
     return '将请配对扩展按窗口和分组打开网址。不能恢复登录状态、未提交表单或滚动位置。';
+  }
+
+  function restoreOriginWarning(snapshot) {
+    const o = snapshot && snapshot.origin;
+    if (!snapshot || snapshot.source !== 'session-file' || !o) return '';
+    if (o.racy) return '保存时会话文件仍在变化，打开的内容可能不完整。';
+    if (o.lastSession && !o.stale && !o.locked) return '这份快照来自「上次会话」文件，打开的不一定是此刻页签条。';
+    if (o.stale || o.locked || o.incompleteNewest) return '这份快照来自锁定或较旧的存档，打开的不是此刻页签条。';
+    if (o.truncated) return '这份快照的会话文件曾被截断，页签可能不完整。';
+    return '';
+  }
+
+  function restoreLimitsNote(plan) {
+    const pinned = (plan && plan.pinnedRecorded) || 0;
+    const grouped = (plan && plan.groupRecorded) || 0;
+    const parts = [];
+    if (pinned) parts.push(`记录到 ${pinned} 个固定页签，重新打开后不会保持固定`);
+    if (grouped) parts.push(`记录到 ${grouped} 个带分组的页签，不会恢复标签分组`);
+    return parts.length ? (parts.join('。') + '。') : '';
   }
 
   function emptyWorkspaceHint() {
@@ -113,6 +134,88 @@
       return 'warn';
     }
     return 'muted';
+  }
+
+  function isRestorableHttp(url) {
+    try {
+      const u = new URL(String(url || ''));
+      return (u.protocol === 'http:' || u.protocol === 'https:') && !u.username && !u.password;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function restorePlanSummary(plan) {
+    if (!plan) return '';
+    const eligible = plan.eligibleUrlCount != null ? plan.eligibleUrlCount : (plan.urlCount || plan.total || 0);
+    const batch = plan.urlCount != null ? plan.urlCount : (plan.total || 0);
+    const windowsTotal = plan.totalWindows != null ? plan.totalWindows : (plan.windowCount || 0);
+    const windowsBatch = plan.windowCount || 0;
+    const remaining = plan.remaining || 0;
+    const offset = plan.offset || 0;
+    let text = `全部可恢复 ${eligible} 个网址（${windowsTotal} 个窗口）。本批将打开 ${batch} 个（${windowsBatch} 个窗口）`;
+    if (offset) text += `，从第 ${offset + 1} 个起`;
+    text += '。';
+    if (remaining) text += ` 其余 ${remaining} 个可在本批之后继续打开。`;
+    if (plan.skippedNonHttp) text += ` 另有 ${plan.skippedNonHttp} 个不是可打开的 http(s) 网址。`;
+    if (plan.needsSecondConfirm) text += ' 数量较多，确认后还会再问一次。';
+    const limits = restoreLimitsNote(plan);
+    if (limits) text += ' ' + limits;
+    return text;
+  }
+
+  function shouldOfferNextSessionReopen(plan, result) {
+    if (result && result.ok === false && !result.needsSecondConfirm) return false;
+    const p = (result && result.plan) || plan;
+    if (!p || (p.via && p.via !== 'session-file-window-reopen')) return false;
+    return Number(p.remaining || 0) > 0;
+  }
+
+  function continueSessionReopenText(plan) {
+    const remaining = (plan && plan.remaining) || 0;
+    const cap = (plan && plan.maxUrls) || 200;
+    const next = Math.min(remaining, cap);
+    let text = `上一批已请目标浏览器打开网址。还剩 ${remaining} 个网址，是否继续按窗口打开下一批（本批最多 ${next} 个）？不能追加到已经打开的窗口里，会再开新窗口。无法恢复分组、固定、登录或表单。`;
+    if (next >= 30) text += ' 数量较多，确认后就会启动浏览器。';
+    return text;
+  }
+
+  function resumeOffsetFromSnapshot(snapshot) {
+    let offset = 0;
+    let eligible = 0;
+    let stopped = false;
+    for (const w of (snapshot && snapshot.windows) || []) {
+      for (const t of w.tabs || []) {
+        if (!isRestorableHttp(t && t.url)) continue;
+        eligible += 1;
+        if (stopped) continue;
+        const st = t.restoreStatus;
+        if (st === 'opened' || st === 'failed') offset += 1;
+        else stopped = true;
+      }
+    }
+    return { offset, eligibleUrlCount: eligible, remaining: Math.max(0, eligible - offset) };
+  }
+
+  function continueButtonLabel(resume) {
+    const n = resume && resume.remaining;
+    if (!n) return '';
+    return `继续打开剩余 ${n} 个网址…`;
+  }
+
+  function tabRestoreStatusLabel(tab, snapshot) {
+    const st = tab && tab.restoreStatus;
+    const session = !!(snapshot && snapshot.source === 'session-file');
+    if (st === 'queued') return { text: '等待扩展执行', tone: '' };
+    if (st === 'failed') return { text: session ? '打开失败' : '恢复失败', tone: 'fail' };
+    if (st === 'opened') return { text: '已打开', tone: 'ok' };
+    if (session && isRestorableHttp(tab && tab.url)) {
+      const resume = resumeOffsetFromSnapshot(snapshot);
+      if (resume.offset > 0 && resume.remaining > 0) {
+        return { text: '未打开（可继续）', tone: 'muted' };
+      }
+    }
+    return null;
   }
 
   function profileListStatus(profiles, scope) {
@@ -150,6 +253,8 @@
     closeDisabledReason,
     canOfferPreciseClose,
     restoreHonesty,
+    restoreOriginWarning,
+    restoreLimitsNote,
     needsLargeReopenConfirm,
     largeReopenConfirmText,
     emptyWorkspaceHint,
@@ -157,5 +262,11 @@
     todaySaveOpenTabsUnpairedHint,
     previewHonestyTone,
     profileListStatus,
+    restorePlanSummary,
+    shouldOfferNextSessionReopen,
+    continueSessionReopenText,
+    resumeOffsetFromSnapshot,
+    continueButtonLabel,
+    tabRestoreStatusLabel,
   };
 });

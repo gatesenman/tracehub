@@ -323,7 +323,7 @@ function registerSnapshotIpc({ ipcMain, store, config, getBridge, dialog, shell,
   ipcMain.handle('snapshot:restore-plan', async (_e, { id, group, skipDuplicates, batchSize, offset }) => {
     const s = snap.getSnapshot(store, id);
     if (!s || !s.persisted) return { ok: false, error: '找不到已保存的快照' };
-    if (s.source === 'session-file') return sessionFile.sessionFileRestorePlan(s);
+    if (s.source === 'session-file') return sessionFile.sessionFileRestorePlan(s, { offset: offset || 0 });
     let tabs = core.flattenTabs(s);
     if (group) tabs = tabs.filter((t) => (t.userGroup || t.category) === group);
     const plan = core.batchRestorePlan(tabs, { batchSize, offset, skipDuplicates: !!skipDuplicates });
@@ -338,7 +338,11 @@ function registerSnapshotIpc({ ipcMain, store, config, getBridge, dialog, shell,
     if (group) tabs = tabs.filter((t) => (t.userGroup || t.category) === group);
     const plan = core.batchRestorePlan(tabs, { batchSize, offset, skipDuplicates: !!skipDuplicates });
     if (s.source === 'session-file') {
-      const r = await sessionFile.restoreSessionFileSnapshot(s, { store, largeConfirmed: !!largeConfirmed });
+      const r = await sessionFile.restoreSessionFileSnapshot(s, {
+        store,
+        largeConfirmed: !!largeConfirmed,
+        offset: offset || 0,
+      });
       return {
         ok: !!r.ok,
         pending: false,
@@ -350,6 +354,7 @@ function registerSnapshotIpc({ ipcMain, store, config, getBridge, dialog, shell,
         opened: r.opened,
         failed: r.failed,
         snapshot: r.snapshot,
+        needsSecondConfirm: !!r.needsSecondConfirm,
       };
     }
     const bridge = getBridge && getBridge();

@@ -227,3 +227,57 @@ describe('source trust, origin persistence, backup, large reopen confirm', () =>
     assert.equal(ui.needsLargeReopenConfirm(plan), false);
   });
 });
+
+  it('restore service continues from offset and only marks this batch', async () => {
+    const tabs = Array.from({ length: 205 }, (_, i) => ({
+      id: 'row' + i,
+      tabId: null,
+      index: i,
+      url: 'https://bulk.example/' + i,
+      title: 't' + i,
+    }));
+    const snapshot = {
+      source: 'session-file',
+      title: 'bulk-continue',
+      browserId: 'chrome',
+      profile: 'Default',
+      windows: [{ windowIndex: 0, windowId: 1, tabs }],
+    };
+    const planned = sessionFile.sessionFileRestorePlan(snapshot, { offset: 0 });
+    assert.equal(planned.plan.eligibleUrlCount, 205);
+    assert.equal(planned.plan.urlCount, 200);
+    assert.equal(planned.plan.remaining, 5);
+    const first = await sessionFile.restoreSessionFileSnapshot(snapshot, {
+      largeConfirmed: true,
+      offset: 0,
+      resolveExeFn: () => '/usr/bin/google-chrome',
+      spawnFn: async () => ({ ok: true }),
+    });
+    assert.equal(first.ok, true);
+    assert.equal(first.opened, 200);
+    assert.equal(first.plan.nextOffset, 200);
+    assert.equal(first.plan.hasMore, true);
+    const rest = await sessionFile.restoreSessionFileSnapshot(snapshot, {
+      largeConfirmed: true,
+      offset: first.plan.nextOffset,
+      resolveExeFn: () => '/usr/bin/google-chrome',
+      spawnFn: async (_exe, args) => {
+        const urls = args.filter((a) => /^https:/.test(a));
+        assert.equal(urls.length, 5);
+        assert.equal(urls[0], 'https://bulk.example/200');
+        return { ok: true };
+      },
+    });
+    assert.equal(rest.ok, true);
+    assert.equal(rest.opened, 5);
+    assert.equal(rest.plan.remaining, 0);
+    assert.equal(rest.plan.hasMore, false);
+    const empty = await sessionFile.restoreSessionFileSnapshot(snapshot, {
+      largeConfirmed: true,
+      offset: rest.plan.nextOffset,
+      resolveExeFn: () => '/usr/bin/google-chrome',
+      spawnFn: async () => { throw new Error('should not spawn'); },
+    });
+    assert.equal(empty.ok, false);
+    assert.match(empty.error, /没有剩余/);
+  });

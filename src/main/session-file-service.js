@@ -154,11 +154,11 @@ function exportableSnapshot(s) {
   };
 }
 
-function sessionFileRestorePlan(s) {
+function sessionFileRestorePlan(s, opts = {}) {
   if (!s || s.source !== 'session-file') {
     return { ok: false, error: '这份快照不是会话文件快照，不能走按窗口重新打开的路径。' };
   }
-  const plan = reopen.planWindowReopen(s);
+  const plan = reopen.planWindowReopen(s, { offset: opts.offset || 0, maxUrls: opts.maxUrls });
   return {
     ok: true,
     via: 'session-file-window-reopen',
@@ -172,8 +172,17 @@ async function restoreSessionFileSnapshot(s, opts = {}) {
   if (!s || s.source !== 'session-file') {
     return { ok: false, via: 'none', error: '这份快照不是会话文件快照，不能走按窗口重新打开的路径。' };
   }
-  const plan = reopen.planWindowReopen(s);
-  if (!plan.urlCount) return { ok: false, via: 'session-file-window-reopen', error: '没有可按窗口打开的 http(s) 网址', plan };
+  const plan = reopen.planWindowReopen(s, { offset: opts.offset || 0, maxUrls: opts.maxUrls });
+  if (!plan.urlCount) {
+    return {
+      ok: false,
+      via: 'session-file-window-reopen',
+      error: plan.eligibleUrlCount
+        ? '没有剩余可按窗口打开的 http(s) 网址'
+        : '没有可按窗口打开的 http(s) 网址',
+      plan,
+    };
+  }
   if (plan.needsSecondConfirm && !opts.largeConfirmed) {
     return {
       ok: false,
