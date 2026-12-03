@@ -1,0 +1,44 @@
+name: Bug report / 缺陷报告
+description: Report a problem or unexpected behavior / 报告问题或意外行为
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a problem in `tracehub`. Please search existing issues first.
+        感谢对 `tracehub` 的反馈。请先搜索是否已有同类 Issue。
+
+        Do not include secrets, tokens, or personal data.
+        不要粘贴密钥、令牌或个人数据。
+
+        For security vulnerabilities, use GitHub Security Advisories instead of a public issue. See SECURITY.md.
+        安全漏洞请通过 GitHub Security Advisories 私下报告，不要开公开 Issue，详见 SECURITY.md。
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened / 发生了什么
+      description: What did you expect, and what actually happened? / 期望结果与实际结果是什么？
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce / 复现步骤
+      description: A short, ordered list is best. / 请尽量按顺序列出简短步骤。
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment / 运行环境
+      description: OS, app or package version, and relevant runtime (Node, Electron, browser, etc.). / 操作系统、应用或包版本，以及相关运行时（Node、Electron、浏览器等）。
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or screenshots / 日志或截图
+      description: Optional. Redact secrets. / 选填。请打码密钥。
+    validations:
+      required: false
