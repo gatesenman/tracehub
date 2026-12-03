@@ -1,99 +1,98 @@
-# 拾迹 TraceHub
+# TraceHub
 
-本机桌面应用（Electron）。把多款浏览器的**浏览历史**汇到一处，并在关机前把**真实已打开的页签**保存成可整理、可分批恢复的快照。
+**English** · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Español](README.es.md) · [Français](README.fr.md) · [Deutsch](README.de.md) · [Português](README.pt.md) · [Русский](README.ru.md)
 
-当前版本 **1.2.16**（关机前整理首屏已简化，主按钮为「关闭浏览器并记录」：先保存页签、整理最近历史，确认后才关闭；未配对时隐藏顶栏页签桥花片，并拒绝把全黑/全白空帧当成网站快照；1.2.0 / 1.2.1 源码目录与旧产物另行保留，不要把旧安装包当本版使用）。统一名称是「拾迹 TraceHub」（不再使用 Browser History Hub 作为对外名称）。
+A local-first desktop app that unifies multi-browser history and tab snapshots on this computer.
 
-## 它能做什么
+**Latest release:** [v1.2.15](https://github.com/gatesenman/tracehub/releases/tag/v1.2.15)
 
-- **多浏览器历史**：自动检测 Chrome / Edge / Brave / Vivaldi / Opera（Windows）/ Firefox 的多 Profile 历史，支持 Windows / macOS / Linux 的读取路径。需你在首次引导中勾选允许同步的配置后才会导入。
-- **实时同步**：文件监听 + 轮询兜底 + 窗口聚焦同步；直接解析 SQLite WAL，Firefox 未 checkpoint 的访问也能读到。
-- **时间树与今日总览**：按日 → 小时 → 域名浏览；今日页含 24 小时分布、会话、稍后读、时间黑洞等。
-- **搜索**：关键词、时间词（昨天 / 近 7 天 / 上周…）、`site:域名`；可选 AI 语义搜索与「问历史」。
-- **收藏与稍后读**：星标只收藏；稍后读需单独添加（右键）。收藏支持文件夹、导入浏览器书签、离线正文等。
-- **可选 AI**：整理、每日摘要、报告、智能合集。未配置 Key 时用本地规则。Key 只存在本机 `config.json`，不进入渲染进程。设置里可以清除密钥。
-- **页签快照 / 关机前整理**：首屏只保留关机前要做的三件事：保存当前打开的页签、整理最近历史、确认后关闭（能关再关）。「关闭浏览器并记录」会先保存，再把最近浏览历史归入今日和时间树，最后才请你确认是否关闭。确认前的预览默认展开为「浏览器 → 窗口 → 每一个页签」三级树，不再把同一站点合并成「域名 ×N」。已配对扩展时保存此刻页签，并在确认后按页签关闭；未配对时改为从 Chrome / Edge **会话文件**预览再保存（可能是旧档，不是此刻页签条），并说明不能精确关闭，请自己在浏览器里关窗口。不能保护未保存的表单，也不会结束浏览器进程。装扩展、复制令牌和导入 JSON 放在「更多选项 / 装扩展」。已保存的快照可搜索，并可按窗口/分组/域名筛选后重开。可选 AI 补充网站用途与简介（默认只发送网址和标题）。
-- **隐私**：暂停记录、域名黑名单（需确认）、噪音净化、备份恢复。自动截图与自动抓取正文**默认关闭**，暂停期间也不会跑。
-- **导出**：历史可导出 CSV / JSON（文件名以 `TraceHub-` 开头）。快照可单独导出 JSON。
+TraceHub (拾迹) is a local-first Electron desktop app. It gathers browsing history from multiple browsers and, before you shut down, can save the tabs that are actually open as snapshots you can organize and restore in batches. The latest GitHub release at the time this document was written is v1.2.15. History is read-only with respect to each browser's own history database: the app does not write back into those databases.
 
-## 运行
+## Screenshots
 
-需要 Node.js 18+（推荐 20）。
+![Today dashboard with the tab-bridge extension connected](docs/screenshots/04-already-paired-no-prompt.png)
+
+*Today dashboard with the tab-bridge extension connected*
+
+![Live tab permission prompt on the Today dashboard](docs/screenshots/01-upgrade-first-open.png)
+
+*Live tab permission prompt on the Today dashboard*
+
+![Search results for “Rust” on the time tree](docs/screenshots/05-search.png)
+
+*Search results for “Rust” on the time tree*
+
+![Tab snapshot and pre-shutdown organize](docs/screenshots/06-tab-snapshot.png)
+
+*Tab snapshot and pre-shutdown organize*
+
+## Features
+
+- Unified, read-only import of local browsing history from supported browsers and profiles.
+- Tab snapshots for Chrome / Edge, including a “tidy up before shutdown” flow: save open tabs first, sync recent history, then close tabs only after confirmation when the companion extension is paired.
+- Session-file fallback when the extension is not paired (the preview may not be the live tab strip).
+- Optional automatic screenshots and body extraction are off by default, and they also stay off while recording is paused.
+- Privacy controls such as pausing recording, a domain blocklist (requires confirmation), noise cleanup, and backup/restore.
+- Export history as CSV / JSON (filenames start with `TraceHub-`). Snapshots can be exported as JSON on their own.
+
+## Important notes
+
+- The app cannot safely write back into each browser's own history database. Restoring tabs means reopening URLs; it does not restore login state, unsaved forms, scroll position, or in-memory page state. It does not take over the operating system's shutdown process, force-kill browser processes, or close tabs just to read session files. When the extension closes tabs, in-page “unsaved” prompts may not appear, so closing is off by default and the confirmation explains this. Session-file snapshots are not allowed to close tabs by tabId.
+- `package.json` is currently configured only for Windows targets (NSIS setup and portable). macOS / Linux can run from source with `npm start`; that does not mean installers for those platforms have been provided or verified. Cross-packing on Linux with `afterPack` swapping in the official win32-x64 Electron 31 prebuild of `better-sqlite3` only checks that the artifact is well-formed; it does not replace a real Windows test.
+
+## Requirements
+
+Node.js 18+ (20 recommended) to run from source. Stack: Electron 31 (main process + contextIsolation; renderer is native JS), better-sqlite3 for the local unified database, sql.js to read locked browser history (including WAL merge), optional OpenAI-compatible Chat Completions, and a companion Chrome / Edge Manifest V3 extension that uses the official tabs / windows / tabGroups APIs.
+
+## Installation
+
+From source:
 
 ```bash
-npm ci          # 或 npm install
-npm run rebuild # 针对 Electron 31 重建 better-sqlite3（Node 单测请再用 npm rebuild better-sqlite3 恢复）
+npm ci          # or npm install
+npm run rebuild # rebuild better-sqlite3 for Electron 31 (for Node unit tests, run npm rebuild better-sqlite3 afterwards)
 npm start
 ```
 
-### 页签快照（Chrome / Edge）
-
-**关机前整理（1.2.14）**
-
-1. 打开「页签快照 / 关机前整理」，或在今日页点击「关闭浏览器并记录」。
-2. 按提示先保存打开的页签。已配对扩展时保存此刻页签；未配对时会进入会话文件预览（可能不是此刻页签条），确认后再保存。
-3. 保存成功后，应用会同步最近浏览历史到今日和时间树，并给出简单分类总览。
-4. 若已配对扩展，确认并勾选「未保存表单可能丢失」后才会按页签关闭。未配对时不能精确关闭，请自己在浏览器里关窗口。保存失败不会关闭任何页签。不能保护未保存的表单，也不会结束浏览器进程。
-
-**无需扩展（会话文件，1.2.7 起，1.2.8 加固；也可从「更多选项」进入）**
-
-1. 在「更多选项 / 装扩展」之外，未配对的一键流程会直接进入会话文件预览。也可在整理流程中选择 Chrome 或 Edge 的配置，先预览。确认框默认只留一段短说明，页签树是主体；Session_ 编号和文件时间放在「详情」里。明显陈旧的配置不进入「此刻正在打开」主树。当前会话被占用时仍尽量预览并短说明。读不到时不会把空列表当成成功。
-2. 确认内容后再保存。不会自动采集，也不会结束浏览器进程。刚打开、尚未写盘的页签可能不会出现。
-3. 恢复时使用「按窗口重新打开网址」：在目标浏览器按原来的窗口分开打开 http(s) 网址。不能恢复标签分组、固定、窗口位置、登录状态或表单。不能按 tabId 关闭这些页签。一次打开 30 个及以上网址时会再确认一次；默认每批最多打开 200 个，其余会标明剩余数量，可继续打开，不会把整份快照都标成已恢复。
-
-这不是 `chrome.tabs` 那种实时页签条。Edge / 部分 Chromium 浏览器在运行时可能独占锁定当前会话文件，此时只能读到较旧存档，或预览失败。导出的快照 JSON 只保留文件名和文件时间，不含完整磁盘路径。读取配置时会拒绝逃出用户数据目录的路径，以及指向配置外的符号链接（在 Windows 上也包括 junction，按规范解析后越界即失败）。
-
-**可选：安装扩展（更接近实时、可按分组恢复、可按页签关闭）**
-
-1. 在 TraceHub 的页签快照页打开「更多选项 / 装扩展」，或在设置中点击「帮我准备扩展安装」。应用会把扩展拷到本机目录并复制路径，再打开 Chrome 或 Edge 的官方扩展页。这还不是自动装好。
-2. 在浏览器扩展页打开开发者模式，选择「加载已解压的扩展程序」，选中刚才的目录（里面有 `manifest.json`）。应用不会替你静默安装扩展，也不会写注册表或企业策略来假装已经装好。
-3. 点击「复制配对令牌」，在扩展选项页粘贴并点保存。请把扩展里的端口设成应用显示的监听端口（默认 17862；若被占用，应用会改用相邻端口并在界面标明）。选项页会向本机应用核对令牌：只有提示配对成功，才算连上。
-4. 回到应用的「页签快照」查看、改分组、分批恢复。若要关闭这些页签，必须在应用里勾选风险说明并确认。
-
-本应用不使用远程调试、不写企业策略、也不改浏览器配置来偷装扩展。本版也尚未上架 Chrome 网上应用店 / Edge 扩展商店。卸载时在浏览器扩展页移除即可。
-
-**Firefox**：浏览历史同步可用；本轮**不能**从 Firefox 会话文件或扩展采集当前打开的页签，请使用 JSON 导入。
-
-## 首次使用与数据位置
-
-第一次启动会显示引导：勾选要读取历史的浏览器 / Profile，并选择是否开启自动截图、自动抓取正文（默认都关闭）。未完成引导前不会导入新的历史。同时会提示开启实时页签权限：只有在 Chrome 或 Edge 加载配套扩展并完成配对后，才能获取此刻打开的页签。选择稍后不影响历史同步和「从会话文件读取页签」。应用不会替你静默安装或改动扩展。
-
-数据在应用的 userData 目录（安装版 Windows 一般为 `%APPDATA%/TraceHub/`，开发模式下可能仍带 `browser-history-hub` 目录名，取决于 Electron 的 `name` 字段）。统一库是 `hub.sqlite`，配置是 `config.json`，截图在 `thumbs/`，备份在 `backups/`。删除这些文件即可重置。若你以前用过旧名 BrowserHistoryHub，应用会尝试把旧库复制过来。
-
-API Key 只保存在本机 `config.json`。页签快照的配对令牌也只用于本机 `127.0.0.1` 桥接。
-
-## 关于「写回浏览器」和「恢复原状」
-
-- 不能安全地写回各浏览器自己的历史库。
-- 页签恢复是**重新打开网址**，不能恢复登录状态、未提交表单、滚动位置或页面内存。
-- 不会接管操作系统的关机过程，只提供手动「关机前整理」入口。
-- 不会强杀浏览器进程，也不会为了读会话文件而结束浏览器。扩展关闭页签时，网页自己的“未保存”提示可能不会出现，所以默认不关闭，确认时会明确告知。会话文件快照禁止按 tabId 关闭。
-
-## 打包
+Windows packages (when built):
 
 ```bash
 npm ci
 npm run rebuild
-npm run pack:win   # 产出 TraceHub-1.2.16-setup.exe 与 TraceHub-1.2.16-portable.exe
+npm run pack:win   # produces TraceHub-1.2.15-setup.exe and TraceHub-1.2.15-portable.exe
 ```
 
-`package.json` 目前只配置了 Windows 目标（NSIS 安装包 + portable）。macOS / Linux 可以用 `npm start` 跑源码，**不代表已提供或验证过这些平台的安装包**。在 Linux 上交叉打包时，`afterPack` 会把官方 win32-x64 Electron 31 预编译 `better-sqlite3` 换进产物；这只能证明产物文件格式完整，**不能**代替 Windows 真机运行验证。
+## Usage
 
-命令面板默认入口是 **Ctrl+K**（不是 Alt+Space）。
+The first launch shows onboarding: choose which browsers / profiles to read history from, and whether to enable automatic screenshots and body extraction (both off by default). New history is not imported until onboarding is finished. The app also offers a live-tab permission: only after the companion extension is loaded in Chrome or Edge and paired can it see the tabs that are open right now. Choosing “later” does not affect history sync or reading tabs from session files. The app does not silently install or modify the extension for you.
 
-## 测试
+For “tidy up before shutdown” (1.2.14): open “Tab snapshots / tidy up before shutdown”, or click “Close the browser and record” on the Today page. Save open tabs first (paired extension: current tabs; unpaired: session-file preview, which may not be the live strip). After a successful save, recent history is synced to Today and the time tree. Tabs are closed only after confirmation and the “unsaved forms may be lost” checkbox when the extension is paired. If save fails, no tabs are closed. The app does not protect unsaved forms and does not terminate browser processes.
 
-```bash
-npm test          # Node 单测 + 集成测试（临时库 / 本机 HTTP 桥 / IPC）。不是真实 Chrome 测试。
-npm run check     # 语法检查
-npm run smoke     # 可选：Xvfb/无头 Electron 启动冒烟（隔离临时 userData，不导入共享浏览历史）
-```
+## Configuration
 
-详见 `docs/验收记录.md` 与 `docs/Windows试用检查单.md`。本版是待实机验收的加固测试版，不是「功能已全部成熟」。
+Data lives in the app userData directory (for the installed Windows build this is typically `%APPDATA%/TraceHub/`; in development the folder name may still include `browser-history-hub`, depending on Electron's `name` field). The unified database is `hub.sqlite`, config is `config.json`, screenshots are in `thumbs/`, and backups are in `backups/`. Deleting these files resets the app. If you previously used the old name BrowserHistoryHub, the app tries to copy the old database over. API keys are stored only in the local `config.json`. Tab-snapshot pairing tokens are used only for the local `127.0.0.1` bridge.
 
-## 技术栈
+## Tech stack
 
-- Electron 31（主进程 + contextIsolation；渲染层为原生 JS）
-- better-sqlite3（本机统一库）+ sql.js（只读解析被锁定的浏览器历史，含 WAL 合并）
-- 可选 OpenAI 兼容 Chat Completions
-- 配套 Chrome / Edge Manifest V3 扩展（官方 tabs / windows / tabGroups API）
+- Electron 31
+- better-sqlite3
+- sql.js
+- Chrome / Edge Manifest V3 extension
+
+## Documentation
+
+- [Changelog](CHANGELOG.md)
+- [Development notes (Chinese)](docs/开发说明.md)
+- [License](LICENSE)
+
+## Contributing
+
+Issues and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md). Please report security issues privately as described in [SECURITY.md](SECURITY.md), and follow [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) when participating.
+
+## Security
+
+Please report vulnerabilities privately via [GitHub Security Advisories](https://github.com/gatesenman/tracehub/security/advisories/new). Do not open public issues for security reports. See [SECURITY.md](SECURITY.md).
+
+## License
+
+This project is licensed under the MIT license. See the [LICENSE](LICENSE) file for details.
