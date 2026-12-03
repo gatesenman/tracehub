@@ -190,8 +190,15 @@ function windowsFromSnapshot(snapshot) {
   return (snapshot && snapshot.windows) || [];
 }
 
-function planWindowReopen(snapshot, { maxUrls = DEFAULT_MAX_URLS, offset = 0 } = {}) {
-  const collected = collectEligibleWindows(snapshot);
+function planWindowReopen(snapshot, { maxUrls = DEFAULT_MAX_URLS, offset = 0, windowIndex } = {}) {
+  let source = snapshot;
+  if (windowIndex != null && windowIndex !== '') {
+    const want = Number(windowIndex);
+    source = Object.assign({}, snapshot, {
+      windows: ((snapshot && snapshot.windows) || []).filter((w) => Number(w.windowIndex) === want),
+    });
+  }
+  const collected = collectEligibleWindows(source);
   const cap = Math.max(0, Number(maxUrls) || 0) || DEFAULT_MAX_URLS;
   const safeOffset = Math.max(0, Math.min(Number(offset) || 0, collected.eligibleUrlCount));
   const clipped = [];

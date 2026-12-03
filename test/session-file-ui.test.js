@@ -14,7 +14,10 @@ describe('session-file UI entry and honest capability copy', () => {
     assert.match(ui.entryIntro(), /Firefox 本轮不在范围内/);
     assert.match(ui.entryIntro(), /扩展仍是可选增强/);
     assert.match(ui.previewFirstHint(), /预览/);
-    assert.match(ui.emptyWorkspaceHint(), /从会话文件读取页签（无需扩展）/);
+    assert.match(ui.emptyWorkspaceHint(), /还没有保存过页签/);
+    assert.doesNotMatch(ui.emptyWorkspaceHint(), /无需扩展|加载已解压|配对令牌|127\.0\.0\.1/);
+    assert.equal(ui.emptyWorkspaceButton(), '保存当前打开的页签');
+
   });
 
   it('labels restore and close honestly for session-file snapshots', () => {
@@ -186,3 +189,30 @@ describe('session-file tab restore status labels', () => {
     assert.deepEqual(ui.tabRestoreStatusLabel(ext.windows[0].tabs[0], ext), { text: '恢复失败', tone: 'fail' });
   });
 });
+
+describe('simplified shutdown workspace copy', () => {
+  it('keeps the first-screen hero short, honest, and free of setup jargon', () => {
+    const unpaired = ui.workspaceHeroCopy(false);
+    const paired = ui.workspaceHeroCopy(true);
+    assert.equal(unpaired.title, '关机前整理');
+    assert.equal(unpaired.primary, '关闭浏览器并记录');
+    assert.equal(paired.primary, '关闭浏览器并记录');
+    assert.equal(unpaired.moreLabel, '更多选项 / 装扩展');
+    assert.match(unpaired.lead, /保存打开的页签/);
+    assert.match(unpaired.lead, /整理最近的浏览记录/);
+    assert.match(unpaired.lead, /确认才考虑关闭/);
+    assert.match(unpaired.honesty, /不能保护未保存的表单/);
+    assert.match(unpaired.honesty, /不能替你精确关闭/);
+    assert.match(paired.honesty, /不能保护未保存的表单/);
+    assert.match(paired.honesty, /不会结束整个浏览器进程/);
+    for (const copy of [unpaired, paired, { text: ui.emptyWorkspaceHint() }]) {
+      const text = copy.lead ? [copy.title, copy.lead, copy.honesty, copy.primary].join('\n') : copy.text;
+      assert.doesNotMatch(text, /127\.0\.0\.1/);
+      assert.doesNotMatch(text, /配对令牌/);
+      assert.doesNotMatch(text, /加载已解压/);
+      assert.doesNotMatch(text, /17864/);
+      assert.doesNotMatch(text, /不装扩展时可以使用/);
+    }
+  });
+});
+

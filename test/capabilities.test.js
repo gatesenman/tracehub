@@ -224,3 +224,30 @@ describe('today/history session count and continue copy', () => {
     assert.match(text, /不是恢复当时窗口/);
   });
 });
+
+describe('top-bar bridge chip visibility', () => {
+  it('hides the chip while unpaired, not listening, or unknown, and shows it when recently seen', () => {
+    const now = 1_000_000;
+    const waiting = cap.describeBridge({ listening: true, port: 17864 }, now);
+    assert.equal(waiting.recentlySeen, false);
+    assert.equal(cap.shouldShowBridgeChip(waiting), false);
+    assert.equal(cap.shouldShowBridgeChip({ listening: false, recentlySeen: false }), false);
+    assert.equal(cap.shouldShowBridgeChip(null), false);
+    assert.equal(cap.shouldShowBridgeChip({}), false);
+    const fresh = cap.describeBridge({ listening: true, lastSeenAt: now - 1000, port: 17864 }, now);
+    assert.equal(fresh.recentlySeen, true);
+    assert.equal(cap.shouldShowBridgeChip(fresh), true);
+    assert.match(cap.bridgeChipText(fresh), /扩展已连接/);
+  });
+
+  it('wires the renderer to hide #bridgeChip until the extension is connected', () => {
+    const js = fs.readFileSync(path.join(__dirname, '../src/renderer/renderer.js'), 'utf8');
+    const html = fs.readFileSync(path.join(__dirname, '../src/renderer/index.html'), 'utf8');
+    assert.match(html, /id="bridgeChip"[^>]*\bhidden\b/);
+    assert.match(html, /class="bridge-chip hidden"/);
+    assert.match(js, /shouldShowBridgeChip\(/);
+    assert.match(js, /hideBridgeChip\(/);
+    assert.match(js, /showBridgeChip\(/);
+    assert.doesNotMatch(js, /chip\.textContent = '页签桥：状态未知'/);
+  });
+});

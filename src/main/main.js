@@ -398,6 +398,8 @@ async function bootstrap() {
     isPaused: isPausedNow,
   });
   thumbs.start();
+  // 清理历史空帧（不改 thumbsEnabled）。扫描在后台进行，避免堵住启动。
+  thumbs.invalidateUninformativeThumbs().catch((e) => console.error('thumb invalidate failed', e));
 
   if (process.env.TRACEHUB_BRIDGE_PORT) {
     config.update({ bridgePort: Number(process.env.TRACEHUB_BRIDGE_PORT) });

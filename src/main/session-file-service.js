@@ -158,7 +158,7 @@ function sessionFileRestorePlan(s, opts = {}) {
   if (!s || s.source !== 'session-file') {
     return { ok: false, error: '这份快照不是会话文件快照，不能走按窗口重新打开的路径。' };
   }
-  const plan = reopen.planWindowReopen(s, { offset: opts.offset || 0, maxUrls: opts.maxUrls });
+  const plan = reopen.planWindowReopen(s, { offset: opts.offset || 0, maxUrls: opts.maxUrls, windowIndex: opts.windowIndex });
   return {
     ok: true,
     via: 'session-file-window-reopen',
@@ -172,7 +172,7 @@ async function restoreSessionFileSnapshot(s, opts = {}) {
   if (!s || s.source !== 'session-file') {
     return { ok: false, via: 'none', error: '这份快照不是会话文件快照，不能走按窗口重新打开的路径。' };
   }
-  const plan = reopen.planWindowReopen(s, { offset: opts.offset || 0, maxUrls: opts.maxUrls });
+  const plan = reopen.planWindowReopen(s, { offset: opts.offset || 0, maxUrls: opts.maxUrls, windowIndex: opts.windowIndex });
   if (!plan.urlCount) {
     return {
       ok: false,

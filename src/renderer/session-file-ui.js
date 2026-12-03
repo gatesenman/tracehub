@@ -116,7 +116,23 @@
   }
 
   function emptyWorkspaceHint() {
-    return '还没有页签快照。可先用「从会话文件读取页签（无需扩展）」选择 Chrome / Edge 配置、预览再保存；或安装并配对扩展以读取更接近实时的页签。不会从浏览历史猜测活动标签。';
+    return '还没有保存过页签。先把当前打开的页面存下来。';
+  }
+
+  function emptyWorkspaceButton() {
+    return '保存当前打开的页签';
+  }
+
+  function workspaceHeroCopy(paired) {
+    return {
+      title: '关机前整理',
+      lead: '先保存打开的页签，再整理最近的浏览记录，最后经你确认才考虑关闭。',
+      honesty: paired
+        ? '不能保护未保存的表单。关闭时可能不会弹出“离开此页”，也不会结束整个浏览器进程。'
+        : '未装扩展时，保存的可能不是此刻正在看的页签，也不能替你精确关闭。请保存后自己在浏览器里关窗口。不能保护未保存的表单。',
+      primary: '关闭浏览器并记录',
+      moreLabel: '更多选项 / 装扩展',
+    };
   }
 
   function todaySaveOpenTabsTitle() {
@@ -258,6 +274,8 @@
     needsLargeReopenConfirm,
     largeReopenConfirmText,
     emptyWorkspaceHint,
+    emptyWorkspaceButton,
+    workspaceHeroCopy,
     todaySaveOpenTabsTitle,
     todaySaveOpenTabsUnpairedHint,
     previewHonestyTone,

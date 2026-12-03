@@ -1164,3 +1164,42 @@ button.danger, .primary.danger { background: #b42318; color: #fff; }
 .session-file-preview { margin-top: 8px; max-height: min(52vh, 520px); overflow-y: auto; overflow-x: hidden; padding-right: 4px; }
 .session-file-preview .warn, .session-file-preview .muted { margin: 0 0 8px; }
 .session-file-panel .snap-toolbar { align-items: center; }
+
+
+/* ---- large snapshot inspect & end-of-day ---- */
+.snap-library-search {
+  width: 100%; box-sizing: border-box; margin: 8px 0 6px;
+  background: var(--bg3); color: var(--text); border: 1px solid var(--border);
+  border-radius: 6px; padding: 6px 8px; font-size: 12px;
+}
+.snap-library-hits { max-height: 220px; overflow-y: auto; margin-bottom: 8px; }
+.snap-library-hits .hit { padding: 6px 8px; border-radius: 6px; cursor: pointer; font-size: 12px; }
+.snap-library-hits .hit:hover { background: var(--hover); }
+.snap-library-hits .hit .muted { font-size: 11px; }
+.snap-inspect-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0 12px; }
+.snap-inspect-bar input, .snap-inspect-bar select {
+  background: var(--bg3); color: var(--text); border: 1px solid var(--border);
+  border-radius: 6px; padding: 6px 8px; font-size: 12px;
+}
+.snap-inspect-bar input { min-width: 16rem; flex: 1; }
+.snap-inspect-meta { font-size: 12px; color: var(--muted); }
+.snap-window { margin: 10px 0 14px; border: 1px solid var(--border); border-radius: 10px; padding: 8px 10px; background: var(--card, transparent); }
+.snap-window h4 { margin: 0; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.snap-window.collapsed { cursor: pointer; }
+.snap-window-summary { font-size: 12px; color: var(--muted); margin-top: 4px; }
+.eod-card { max-width: 42rem; }
+.eod-overview { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
+.eod-overview span { background: var(--bg3); border-radius: 999px; padding: 4px 10px; font-size: 12px; }
+.shutdown-list { margin: 8px 0 0 1.2em; font-size: 13px; line-height: 1.6; }
+.shutdown-list .ok { color: var(--ok); }
+.shutdown-list .wait { color: var(--muted); }
+
+.snap-hero .snap-hero-lead { font-size: 15px; margin: 8px 0 12px; line-height: 1.6; }
+.snap-hero-steps { margin: 0 0 14px 1.2em; padding: 0; font-size: 15px; line-height: 1.8; }
+.snap-hero-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 12px; }
+.snap-hero-actions .primary { font-size: 15px; padding: 10px 18px; }
+.snap-hero.compact { padding-top: 8px; padding-bottom: 4px; }
+.snap-hero-honesty, .snap-hero-empty { margin: 4px 0 8px; }
+.snap-more { margin-top: 12px; }
+.snap-more summary { cursor: pointer; color: var(--muted); font-size: 13px; user-select: none; }
+.snap-more[open] summary { margin-bottom: 8px; }

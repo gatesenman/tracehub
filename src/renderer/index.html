@@ -45,7 +45,7 @@
         <button id="btnSync" class="icon-btn" title="立即从所有浏览器同步"></button>
         <button id="btnExport" class="icon-btn" title="导出全部历史 (CSV/JSON)"></button>
       </div>
-      <button id="bridgeChip" class="bridge-chip" type="button" title="页签快照桥接状态">页签桥…</button>
+      <button id="bridgeChip" class="bridge-chip hidden" type="button" hidden title="页签快照桥接状态">页签桥…</button>
       <div class="btn-group">
         <button id="btnPrivacy" class="icon-btn" title="暂停：暂停期间的访问不会被记录"></button>
         <button id="btnTheme" class="icon-btn" title="切换浅色/深色主题"></button>
@@ -96,6 +96,8 @@
           <button id="snapRefresh">刷新列表</button>
           <button id="snapImport">导入 JSON</button>
         </div>
+        <input id="snapLibrarySearch" class="snap-library-search" type="search" placeholder="在已保存快照里搜索…" />
+        <div id="snapLibraryHits" class="snap-library-hits hidden"></div>
         <div class="cats" id="snapList"></div>
       </div>
     </aside>
@@ -174,6 +176,7 @@
       <div class="cfg-section">页签快照桥接（仅 127.0.0.1）</div>
       <p class="muted">与 Chrome / Edge 扩展配对。扩展用官方 tabs API 读取已打开页签，不读 Cookie 和密码。本轮不覆盖 Firefox 活动页签（可用 JSON 导入）。</p>
       <div class="test-row">
+        <button id="cfgPrepareExt">帮我准备扩展安装</button>
         <button id="cfgOpenExt">打开扩展目录</button>
         <button id="cfgOpenChromeExt">打开 Chrome 扩展页</button>
         <button id="cfgOpenEdgeExt">打开 Edge 扩展页</button>
@@ -293,6 +296,7 @@
       <p class="muted" id="liveTabPermBody"></p>
       <div id="liveTabPermSteps" class="hidden"></div>
       <div id="liveTabPermActions" class="test-row hidden">
+        <button id="liveTabPermPrepare" type="button">帮我准备扩展安装</button>
         <button id="liveTabPermOpenDir" type="button">打开扩展目录</button>
         <button id="liveTabPermChrome" type="button">打开 Chrome 扩展页</button>
         <button id="liveTabPermEdge" type="button">打开 Edge 扩展页</button>
@@ -317,6 +321,25 @@
       <div class="modal-actions">
         <button id="onboardLater">先看看已有数据</button>
         <button id="onboardSave" class="primary">保存并开始同步</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="eodModal" class="modal hidden">
+    <div class="modal-card eod-card">
+      <h3>关闭浏览器并记录</h3>
+      <p class="muted" id="eodIntro"></p>
+      <div id="eodStatus" class="muted"></div>
+      <div id="eodPreview" class="session-file-preview hidden"></div>
+      <div id="eodOrganize" class="hidden"></div>
+      <div id="eodCloseBox" class="hidden">
+        <p class="warn" id="eodCloseWarn"></p>
+        <label class="check-row hidden" id="eodAckRow"><input id="eodAckRisk" type="checkbox" /> 我已了解：未保存的表单或文档可能会丢失。</label>
+        <ul id="eodAlternatives" class="capability-list hidden"></ul>
+      </div>
+      <div class="modal-actions">
+        <button id="eodCancel" type="button">取消</button>
+        <button id="eodPrimary" class="primary" type="button">开始保存</button>
       </div>
     </div>
   </div>
@@ -353,6 +376,10 @@
   <div id="thumbPreview" class="thumb-preview hidden"></div>
   <button id="backTop" class="back-top hidden" title="回到顶部"></button>
 
+  <script src="../shared/thumb-quality.js"></script>
+  <script src="../shared/snapshot-inspect.js"></script>
+  <script src="../shared/end-of-day.js"></script>
+  <script src="../shared/extension-install.js"></script>
   <script src="capabilities.js"></script>
   <script src="session-file-ui.js"></script>
   <script src="icons.js"></script>

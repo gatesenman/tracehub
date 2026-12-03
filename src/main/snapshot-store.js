@@ -388,6 +388,48 @@ function deleteSnapshot(store, snapshotId) {
   return true;
 }
 
+function searchSnapshotLibrary(store, query, limit = 50) {
+  const inspect = require('../shared/snapshot-inspect');
+  const q = String(query || '').trim();
+  if (q.length < inspect.LIBRARY_QUERY_MIN) {
+    return { query: q, matches: [], tooShort: q.length > 0 };
+  }
+  const cap = Math.max(1, Number(limit) || 50);
+  const like = '%' + q.replace(/[%_]/g, '') + '%';
+  const rows = queryAll(
+    store.db,
+    `SELECT t.url, t.title, t.domain, t.group_title, t.user_group, t.category, w.window_index,
+            s.id AS snapshot_id, s.title AS snapshot_title, s.created_at, s.source
+       FROM snapshot_tabs t
+       JOIN snapshots s ON s.id = t.snapshot_id
+       LEFT JOIN snapshot_windows w ON w.id = t.window_row_id
+      WHERE s.persisted = 1
+        AND (
+          t.title LIKE ? OR t.url LIKE ? OR t.domain LIKE ?
+          OR t.group_title LIKE ? OR t.user_group LIKE ? OR t.category LIKE ?
+          OR s.title LIKE ?
+        )
+      ORDER BY s.created_at DESC
+      LIMIT ?`,
+    [like, like, like, like, like, like, like, cap]
+  );
+  return {
+    query: q,
+    tooShort: false,
+    hitLimit: rows.length >= cap,
+    matches: rows.map((r) => ({
+      snapshotId: r.snapshot_id,
+      snapshotTitle: r.snapshot_title || '',
+      createdAt: Number(r.created_at) || 0,
+      source: r.source || '',
+      title: r.title || r.url,
+      url: r.url,
+      domain: r.domain || '',
+      windowIndex: r.window_index != null ? Number(r.window_index) : 0,
+    })),
+  };
+}
+
 function countByDomain(store, domain) {
   const d = String(domain || '').toLowerCase().replace(/^www\./, '');
   if (!d) return 0;
@@ -413,5 +455,6 @@ module.exports = {
   clearStaleInFlight,
   STALE_IN_FLIGHT_REASON,
   countByDomain,
+  searchSnapshotLibrary,
   applyLocalClassify,
 };

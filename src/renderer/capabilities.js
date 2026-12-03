@@ -43,6 +43,11 @@
     return '页签桥：未监听';
   }
 
+  // 顶栏只在扩展最近有活动时显示花片；等待配对、未监听或状态未知时完全隐藏。
+  function shouldShowBridgeChip(d) {
+    return !!(d && d.recentlySeen);
+  }
+
   function describeCommandResult(body) {
     if (!body || !body.type) return null;
     if (body.type === 'restore') {
@@ -103,10 +108,14 @@
   }
 
   function quickInstallSteps() {
+    const inst = (typeof window !== 'undefined' && window.TraceHubExtensionInstall)
+      ? window.TraceHubExtensionInstall
+      : (typeof require === 'function' ? require('../shared/extension-install') : null);
+    if (inst && inst.guidedInstallSteps) return inst.guidedInstallSteps();
     return [
-      '点击「打开扩展目录」，确认文件夹里有 manifest.json。',
-      '点击「打开 Chrome 扩展页」或「打开 Edge 扩展页」，打开开发者模式，选择「加载已解压的扩展程序」，选中上一步的目录。这是官方的本地加载方式，应用不会替你静默安装扩展。',
-      '点击「复制配对令牌」，在扩展选项页粘贴并保存（不要发到聊天或截图）。配对成功后，本页会自动提示「扩展已连接」。然后到要整理的窗口，用扩展弹出页保存已打开的页签。',
+      '点击「帮我准备扩展安装」。应用会把配套扩展拷到本机可写目录，并复制这条路径。这还没有装进 Chrome 或 Edge。',
+      '在随后打开的 chrome://extensions 或 edge://extensions 打开「开发者模式」，选择「加载已解压的扩展程序」，粘贴或选中刚才的目录。需要你在浏览器里确认一次。应用不会替你静默安装扩展。',
+      '点击「复制配对令牌」，在扩展选项页粘贴并保存（不要发到聊天或截图）。配对成功后，本页会自动提示「扩展已连接」。然后可用「关闭浏览器并记录」或扩展弹出页保存已打开的页签。',
     ];
   }
 
@@ -164,6 +173,7 @@
     LIVE_TAB_PERM_WAIT_MS,
     describeBridge,
     bridgeChipText,
+    shouldShowBridgeChip,
     historySessionDisclaimer,
     historySessionCountLabel,
     continueHistoryOpenText,

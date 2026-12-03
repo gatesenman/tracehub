@@ -401,6 +401,29 @@ async function pairWithApp() {
   }
 }
 
+async function handleCaptureCommand(cmd) {
+  try {
+    const saved = await pushSnapshot();
+    return {
+      commandId: cmd.id,
+      type: 'capture',
+      ok: true,
+      snapshotId: saved.snapshotId,
+      tabCount: saved.tabCount,
+      message: saved.message || ('已保存 ' + (saved.tabCount || 0) + ' 个页签。默认不会关闭浏览器。'),
+    };
+  } catch (e) {
+    return {
+      commandId: cmd.id,
+      type: 'capture',
+      ok: false,
+      snapshotId: null,
+      tabCount: 0,
+      message: e && e.message ? e.message : String(e),
+    };
+  }
+}
+
 async function pollPending() {
   const h = await health();
   if (!h.ok) return { ok: false, offline: true };
@@ -413,7 +436,8 @@ async function pollPending() {
     try {
       if (cmd.type === 'close') result = await handleCloseCommand(cmd);
       else if (cmd.type === 'restore') result = await handleRestoreCommand(cmd);
-      else result = { commandId: cmd.id, ok: false, message: '未知命令，已忽略' };
+      else if (cmd.type === 'capture' || cmd.type === 'save') result = await handleCaptureCommand(cmd);
+      else result = { commandId: cmd.id, type: cmd.type, ok: false, message: '未知命令，已忽略' };
     } catch (e) {
       result = { commandId: cmd.id, ok: false, message: String(e.message || e) };
     }

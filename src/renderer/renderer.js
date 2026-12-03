@@ -92,6 +92,37 @@ function thumbUrl(p) {
   return 'file:///' + String(p).replace(/\\/g, '/');
 }
 
+// 已入库但仍是近乎纯色的空帧：列表里退回无缩略图，预览也不弹出黑底/白底。
+function thumbLooksUninformative(imgEl) {
+  const api = window.TraceHubThumbQuality;
+  if (!api || !imgEl || !imgEl.naturalWidth || !imgEl.naturalHeight) return false;
+  try {
+    const w = Math.min(80, imgEl.naturalWidth);
+    const h = Math.min(50, imgEl.naturalHeight);
+    const c = document.createElement('canvas');
+    c.width = w;
+    c.height = h;
+    const ctx = c.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return false;
+    ctx.drawImage(imgEl, 0, 0, w, h);
+    const data = ctx.getImageData(0, 0, w, h).data;
+    return !api.assessPixels(w, h, data, { order: 'rgba' }).ok;
+  } catch (e) {
+    return false;
+  }
+}
+
+function rejectEmptyThumb(imgEl, onReject) {
+  const done = () => {
+    if (imgEl.dataset.thumbRejected === '1') return;
+    if (!thumbLooksUninformative(imgEl)) return;
+    imgEl.dataset.thumbRejected = '1';
+    if (typeof onReject === 'function') onReject();
+  };
+  if (imgEl.complete && imgEl.naturalWidth) done();
+  else imgEl.addEventListener('load', done);
+}
+
 // Title text with the current search query highlighted via <mark>.
 function highlightedTitle(text, query) {
   const span = el('span', 'title');
@@ -177,6 +208,11 @@ function showCtxMenu(ev, item) {
 function attachThumbPreview(shot, item) {
   const pv = document.getElementById('thumbPreview');
   shot.addEventListener('mouseenter', () => {
+    if (shot.dataset.thumbRejected === '1' || !shot.parentNode) return;
+    if (thumbLooksUninformative(shot)) {
+      shot.dataset.thumbRejected = '1';
+      return;
+    }
     pv.innerHTML = '';
     const big = el('img');
     big.src = shot.src;
@@ -291,7 +327,9 @@ function entryRow(item, { rich = true } = {}) {
     shot.src = thumbUrl(item.thumb);
     shot.title = item.url;
     shot.onclick = () => openUrl(item.url);
-    shot.onerror = () => { shot.remove(); row.classList.remove('has-thumb'); };
+    const dropShot = () => { shot.remove(); row.classList.remove('has-thumb'); };
+    shot.onerror = dropShot;
+    rejectEmptyThumb(shot, dropShot);
     attachThumbPreview(shot, item);
     row.appendChild(shot);
     row.classList.add('has-thumb');
@@ -1767,7 +1805,9 @@ function bmCard(m) {
   if (m.thumb) {
     const img = el('img');
     img.src = thumbUrl(m.thumb);
-    img.onerror = () => { img.remove(); cover.appendChild(bmLetterCover(m.domain)); };
+    const dropCover = () => { img.remove(); cover.appendChild(bmLetterCover(m.domain)); };
+    img.onerror = dropCover;
+    rejectEmptyThumb(img, dropCover);
     cover.appendChild(img);
   } else {
     cover.appendChild(bmLetterCover(m.domain));
@@ -2071,6 +2111,13 @@ async function showToday() {
   const repairToday = el('button', 'restore-btn', '重新同步这一天');
   repairToday.title = '从各浏览器现存历史把今天缺失或异常的访问补进软件。其他日期不受影响，已有记录不会被删掉。';
   repairToday.onclick = () => repairVisibleDay(day);
+  const eodApiNow = (typeof eodApi === 'function') ? eodApi() : null;
+  const eodBtn = el('button', 'restore-btn primary', (eodApiNow && eodApiNow.actionButtonLabel) ? eodApiNow.actionButtonLabel() : '关闭浏览器并记录');
+  eodBtn.title = (eodApiNow && eodApiNow.actionButtonTitle)
+    ? eodApiNow.actionButtonTitle()
+    : '关闭浏览器并记录：先保存打开的页签，再整理今天的浏览记录，确认后才考虑关闭。不能保护未保存的表单。不会结束整个浏览器进程。';
+  eodBtn.onclick = () => startEndOfDayFlow();
+  headerActions.appendChild(eodBtn);
   headerActions.appendChild(reopenToday);
   headerActions.appendChild(saveLive);
   headerActions.appendChild(repairToday);
@@ -3026,6 +3073,17 @@ async function openOfficialExtensionsPage(browserId) {
   }
 }
 
+function hideBridgeChip(chip) {
+  chip.hidden = true;
+  chip.classList.add('hidden');
+  chip.classList.remove('ok', 'wait', 'off');
+}
+
+function showBridgeChip(chip) {
+  chip.hidden = false;
+  chip.classList.remove('hidden');
+}
+
 async function updateBridgeChip() {
   const chip = document.getElementById('bridgeChip');
   if (!chip) return;
@@ -3042,20 +3100,19 @@ async function updateBridgeChip() {
       }
     }
     if (d) bridgeChipPrev = { recentlySeen: !!d.recentlySeen };
-    chip.textContent = cap ? cap.bridgeChipText(d) : (d.listening ? '页签桥：已监听' : '页签桥：未监听');
-    chip.classList.toggle('ok', !!d.recentlySeen);
-    chip.classList.toggle('wait', !!(d.listening && !d.recentlySeen));
-    chip.classList.toggle('off', !d.listening);
+    const visible = cap && cap.shouldShowBridgeChip ? cap.shouldShowBridgeChip(d) : !!(d && d.recentlySeen);
+    if (!visible) {
+      hideBridgeChip(chip);
+      return;
+    }
+    showBridgeChip(chip);
+    chip.textContent = cap ? cap.bridgeChipText(d) : '页签桥：扩展已连接';
+    chip.classList.add('ok');
+    chip.classList.remove('wait', 'off');
     const portHint = d.port ? ` 当前监听 127.0.0.1:${d.port}。` : '';
-    chip.title = d.recentlySeen
-      ? '扩展最近在本机桥上有活动。保存已打开页签、按布局恢复和批量关闭都需要通过扩展完成。点击查看快照工作区。' + portHint
-      : (d.listening
-        ? '本机桥已监听，但还没有检测到已配对的扩展。点击查看安装与配对步骤。不装扩展时仍可查看历史、重开历史网址或导入 JSON。' + portHint
-        : '页签桥未监听。可在设置中检查端口；若常用端口被占用，应用会尝试相邻端口。');
+    chip.title = '扩展最近在本机桥上有活动。保存已打开页签、按布局恢复和批量关闭都需要通过扩展完成。点击查看快照工作区。' + portHint;
   } catch (e) {
-    chip.textContent = '页签桥：状态未知';
-    chip.classList.remove('ok', 'wait');
-    chip.classList.add('off');
+    hideBridgeChip(chip);
   }
 }
 
@@ -3065,7 +3122,473 @@ async function setStatus(msg) {
 
 
 // ------------------------- tab snapshots (v1.2) ----------------------------
-let snapState = { list: [], current: null, restorePlan: null, closeId: null };
+let snapState = { list: [], current: null, restorePlan: null, closeId: null, inspect: null };
+
+function inspectApi() { return window.TraceHubSnapshotInspect; }
+function eodApi() { return window.TraceHubEndOfDay; }
+
+function resetInspectState() {
+  snapState.inspect = { query: '', windowIndex: '', group: '', domain: '', expanded: new Set(), pages: new Map() };
+}
+
+async function startGuidedExtensionInstall(browserId) {
+  if (!hub.prepareExtensionSideload) {
+    await (hub.openExtensionDir && hub.openExtensionDir());
+    if (browserId) await openOfficialExtensionsPage(browserId);
+    toast('请打开开发者模式并加载已解压的扩展。应用不会替你静默安装。');
+    return;
+  }
+  const r = await hub.prepareExtensionSideload(browserId || '');
+  if (!r || !r.ok) {
+    toast((r && r.error) || '无法准备扩展目录');
+    return;
+  }
+  toast(r.message || '扩展目录已准备好。这还不是自动装好，需要你在浏览器里确认一次。');
+}
+
+function renderPagedWindows(container, windows, opts) {
+  const api = inspectApi();
+  const snapshot = { windows: windows || [] };
+  const tabs = api ? api.flattenInspectTabs(snapshot) : [];
+  const plan = api
+    ? api.planInspectSections(tabs, { pageSize: (opts && opts.pageSize) || 40, collapseTabThreshold: (opts && opts.threshold) || 40, expandedWindows: opts && opts.expanded, pageByWindow: opts && opts.pages })
+    : null;
+  const sections = plan ? plan.sections : (windows || []).map((w, i) => ({
+    windowIndex: w.windowIndex != null ? w.windowIndex : i,
+    label: '窗口 ' + ((w.windowIndex != null ? w.windowIndex : i) + 1),
+    total: (w.tabs || []).length,
+    collapsed: false,
+    visible: w.tabs || [],
+    remaining: 0,
+    domains: [],
+  }));
+  container.innerHTML = '';
+  if (plan) {
+    container.appendChild(el('p', 'snap-inspect-meta', `共 ${plan.total} 个页签，${plan.sectionCount} 个窗口` + (plan.collapsedByDefault ? '（窗口已折叠，点击展开）' : '')));
+  }
+  for (const sec of sections) {
+    const box = el('div', 'snap-window' + (sec.collapsed ? ' collapsed' : ''));
+    const h = el('h4', null, `${sec.label}（${sec.total}）`);
+    box.appendChild(h);
+    if (sec.collapsed) {
+      const bits = (sec.domains || []).map((d) => d.name + ' ×' + d.count).join('、');
+      box.appendChild(el('div', 'snap-window-summary', bits || '点击展开查看页签'));
+      box.onclick = () => {
+        if (!opts || !opts.onToggle) return;
+        opts.onToggle(sec.windowIndex);
+      };
+      container.appendChild(box);
+      continue;
+    }
+    for (const tab of sec.visible) {
+      const row = el('div', 'snap-tab');
+      const title = el('div', 'title');
+      if (tab.pinned) title.appendChild(el('span', 'pill pin', '固定'));
+      title.appendChild(el('div', null, tab.title || tab.url));
+      title.appendChild(el('div', 'muted', tab.url));
+      row.appendChild(title);
+      box.appendChild(row);
+    }
+    if (sec.hasMore || sec.hasPrev) {
+      const more = el('div', 'snap-toolbar');
+      if (sec.hasPrev) {
+        const prev = el('button', 'mini-btn', '上一页');
+        prev.onclick = (ev) => { ev.stopPropagation(); opts.onPage && opts.onPage(sec.windowIndex, Math.max(0, (sec.page || 0) - 1)); };
+        more.appendChild(prev);
+      }
+      if (sec.hasMore) {
+        const n = el('button', 'mini-btn', `显示下 ${Math.min(sec.pageSize, sec.remaining)} 个（还剩 ${sec.remaining}）`);
+        n.onclick = (ev) => { ev.stopPropagation(); opts.onPage && opts.onPage(sec.windowIndex, (sec.page || 0) + 1); };
+        more.appendChild(n);
+      }
+      box.appendChild(more);
+    }
+    container.appendChild(box);
+  }
+}
+
+function renderSnapshotInspect(s, body) {
+  const api = inspectApi();
+  const ui2 = sessionFileUi();
+  if (!api) return false;
+  if (!snapState.inspect) resetInspectState();
+  const all = api.flattenInspectTabs(s);
+  const facets = api.inspectFacets(all);
+  const filtered = api.filterInspectTabs(all, snapState.inspect);
+  const plan = api.planInspectSections(filtered, {
+    expandedWindows: snapState.inspect.expanded,
+    pageByWindow: snapState.inspect.pages,
+  });
+  const bar = el('div', 'snap-inspect-bar');
+  const search = el('input');
+  search.type = 'search';
+  search.placeholder = '搜索这份快照的标题、网址、域名或分组';
+  search.value = snapState.inspect.query || '';
+  const redraw = () => renderSnapshotInspect(s, body);
+  search.oninput = () => { snapState.inspect.query = search.value; const host = body._inspectHost; if (host) { host.innerHTML = ''; renderSnapshotInspect(s, body); } };
+  bar.appendChild(search);
+  const addSel = (label, value, options, onChange) => {
+    const sel = el('select');
+    const allOpt = document.createElement('option');
+    allOpt.value = '';
+    allOpt.textContent = label;
+    sel.appendChild(allOpt);
+    for (const o of options) {
+      const op = document.createElement('option');
+      op.value = o.value;
+      op.textContent = o.label;
+      if (String(value) === String(o.value)) op.selected = true;
+      sel.appendChild(op);
+    }
+    sel.onchange = () => onChange(sel.value);
+    bar.appendChild(sel);
+    return sel;
+  };
+  addSel('全部窗口', snapState.inspect.windowIndex, facets.windows.map((w) => ({ value: String(w.index), label: `${w.label}（${w.count}）` })), (v) => { snapState.inspect.windowIndex = v; redraw(); });
+  addSel('全部分组', snapState.inspect.group, facets.groups.map((g) => ({ value: g.name, label: `${g.name}（${g.count}）` })), (v) => { snapState.inspect.group = v; redraw(); });
+  addSel('全部域名', snapState.inspect.domain, facets.domains.slice(0, 30).map((d) => ({ value: d.name, label: `${d.name}（${d.count}）` })), (v) => { snapState.inspect.domain = v; redraw(); });
+  bar.appendChild(el('span', 'snap-inspect-meta', `显示 ${filtered.length} / ${all.length} 个页签`));
+  if (!body._inspectHost) {
+    body._inspectHost = el('div', 'snap-inspect');
+    body.appendChild(body._inspectHost);
+  }
+  const host = body._inspectHost;
+  host.innerHTML = '';
+  host.appendChild(bar);
+  const status = api.shutdownOrganizeStatus(s);
+  const list = el('ul', 'shutdown-list');
+  for (const item of status.items) {
+    const li = el('li', item.ok ? 'ok' : 'wait', item.text);
+    list.appendChild(li);
+  }
+  host.appendChild(list);
+
+  function toggleWin(index) {
+    if (snapState.inspect.expanded.has(index)) snapState.inspect.expanded.delete(index);
+    else snapState.inspect.expanded.add(index);
+    redraw();
+  }
+  function pageWin(index, page) {
+    snapState.inspect.pages.set(index, page);
+    snapState.inspect.expanded.add(index);
+    redraw();
+  }
+
+  for (const sec of plan.sections) {
+    const box = el('div', 'snap-window' + (sec.collapsed ? ' collapsed' : ''));
+    const h = el('h4');
+    h.appendChild(document.createTextNode(`${sec.label}（${sec.total}）`));
+    const rec = el('button', 'mini-btn', '只恢复这一窗口…');
+    rec.onclick = (ev) => { ev.stopPropagation(); beginRestore(s, snapState.inspect.group || null, false, 0, sec.windowIndex); };
+    h.appendChild(rec);
+    if (snapState.inspect.group) {
+      const recg = el('button', 'mini-btn', '只恢复这一组…');
+      recg.onclick = (ev) => { ev.stopPropagation(); beginRestore(s, snapState.inspect.group, false, 0, sec.windowIndex); };
+      h.appendChild(recg);
+    }
+    box.appendChild(h);
+    const bits = [];
+    if (sec.domains && sec.domains.length) bits.push(sec.domains.map((d) => d.name + ' ×' + d.count).join('、'));
+    if (sec.groups && sec.groups.length) bits.push(sec.groups.map((g) => g.name + ' ×' + g.count).join('、'));
+    if (bits.length) box.appendChild(el('div', 'snap-window-summary', bits.join(' · ')));
+    if (sec.collapsed) {
+      box.onclick = () => toggleWin(sec.windowIndex);
+      host.appendChild(box);
+      continue;
+    }
+    for (const t of sec.visible) {
+      const row = el('div', 'snap-tab' + (t.hiddenDup ? ' dup' : ''));
+      const title = el('div', 'title');
+      title.appendChild(el('div', null, t.title || t.url));
+      const sub = el('div', 'muted', t.url);
+      if (t.pinned) title.prepend(el('span', 'pill pin', '固定'));
+      if (t.hiddenDup) title.appendChild(el('span', 'pill', '重复'));
+      if (!t.restorable) title.appendChild(el('span', 'pill', '不可恢复'));
+      const st = (ui2 && ui2.tabRestoreStatusLabel) ? ui2.tabRestoreStatusLabel(t, s) : null;
+      if (st) title.appendChild(el('span', 'pill' + (st.tone ? ' ' + st.tone : ''), st.text));
+      if (t.restoreStatus === 'failed' && t.restoreError) title.appendChild(el('div', 'muted', t.restoreError));
+      title.appendChild(sub);
+      if (t.summary || t.purpose) title.appendChild(el('div', 'muted', [t.purpose, t.summary].filter(Boolean).join(' · ')));
+      title.onclick = () => { if (t.restorable !== false) openUrl(t.url); };
+      row.appendChild(title);
+      box.appendChild(row);
+    }
+    if (sec.hasMore || sec.hasPrev) {
+      const nav = el('div', 'snap-toolbar');
+      if (sec.hasPrev) {
+        const prev = el('button', 'mini-btn', '上一页');
+        prev.onclick = (ev) => { ev.stopPropagation(); pageWin(sec.windowIndex, Math.max(0, (sec.page || 0) - 1)); };
+        nav.appendChild(prev);
+      }
+      if (sec.hasMore) {
+        const n = el('button', 'mini-btn', `显示更多（还剩 ${sec.remaining}）`);
+        n.onclick = (ev) => { ev.stopPropagation(); pageWin(sec.windowIndex, (sec.page || 0) + 1); };
+        nav.appendChild(n);
+      }
+      box.appendChild(nav);
+    }
+    host.appendChild(box);
+  }
+  return true;
+}
+
+function hideEodModal() {
+  const modal = document.getElementById('eodModal');
+  if (modal) modal.classList.add('hidden');
+  eodState.phase = 'idle';
+}
+
+function setEodPrimary(label, fn, danger) {
+  const btn = document.getElementById('eodPrimary');
+  if (!btn) return;
+  btn.textContent = label;
+  btn.disabled = !fn;
+  btn.classList.toggle('danger', !!danger);
+  btn.onclick = fn ? () => fn().catch((e) => toast(e.message || String(e))) : null;
+}
+
+function renderOrganizeOverview(organize) {
+  const box = document.getElementById('eodOrganize');
+  if (!box) return;
+  box.classList.remove('hidden');
+  box.innerHTML = '';
+  if (!organize || !organize.ok) {
+    box.appendChild(el('p', 'warn', (organize && organize.syncError) || '历史同步未完成，快照（若已保存）仍然保留。'));
+    return;
+  }
+  const eod = eodApi();
+  box.appendChild(el('p', null, eod ? eod.organizeSummaryText(organize) : '最近浏览历史已整理。'));
+  const row = el('div', 'eod-overview');
+  row.appendChild(el('span', null, `${organize.visits || 0} 次访问`));
+  row.appendChild(el('span', null, `${organize.distinctUrls || 0} 个网页`));
+  row.appendChild(el('span', null, `${organize.distinctDomains || 0} 个网站`));
+  box.appendChild(row);
+  if (organize.topDomains && organize.topDomains.length) {
+    box.appendChild(el('p', 'muted', '主要网站：' + organize.topDomains.map((d) => d.domain + ' ×' + d.count).join('、')));
+  }
+  if (organize.categories && organize.categories.length) {
+    box.appendChild(el('p', 'muted', '本地预分类：' + organize.categories.map((c) => c.name + ' ×' + c.count).join('、')));
+  }
+}
+
+async function eodAfterPersist(persist) {
+  const eod = eodApi();
+  const status = document.getElementById('eodStatus');
+  if (status) status.textContent = persist.message || ('已保存 ' + (persist.tabCount || 0) + ' 个页签。正在整理最近浏览历史…');
+  let organize = { ok: false };
+  try { organize = await hub.eodOrganizeHistory(); } catch (e) { organize = { ok: false, syncError: e.message || String(e) }; }
+  eodState.organize = organize;
+  eodState.persist = persist;
+  renderOrganizeOverview(organize);
+  try { await loadDays(); } catch (e) { /* 列表刷新失败不影响已保存的快照 */ }
+  const gate = eod.persistAllowsClose(persist);
+  const closeBox = document.getElementById('eodCloseBox');
+  const warn = document.getElementById('eodCloseWarn');
+  const ackRow = document.getElementById('eodAckRow');
+  const ack = document.getElementById('eodAckRisk');
+  const alts = document.getElementById('eodAlternatives');
+  if (closeBox) closeBox.classList.remove('hidden');
+  if (!gate.allowed) {
+    if (warn) warn.textContent = gate.message || eodState.plan.closeHonesty;
+    if (ackRow) ackRow.classList.add('hidden');
+    if (alts) {
+      alts.classList.remove('hidden');
+      alts.innerHTML = '';
+      for (const t of (gate.alternatives || eod.unpairedCloseAlternatives())) alts.appendChild(el('li', null, t));
+    }
+    if (persist.snapshotId) setEodPrimary('查看这份快照', async () => { hideEodModal(); await showSnapshots(persist.snapshotId); });
+    else setEodPrimary('完成', async () => hideEodModal());
+    return;
+  }
+  const copy = eod.closeConfirmCopy(persist, organize);
+  if (warn) warn.textContent = copy.body;
+  if (ackRow) ackRow.classList.remove('hidden');
+  if (ack) ack.checked = false;
+  if (alts) alts.classList.add('hidden');
+  setEodPrimary(copy.confirmLabel, async () => {
+    if (!document.getElementById('eodAckRisk').checked) {
+      toast('请先勾选：未保存的表单或文档可能会丢失');
+      return;
+    }
+    const r = await hub.snapshotRequestClose(persist.snapshotId, true, true);
+    if (!r.ok) {
+      toast(r.error || '未能发出关闭请求。页签可能仍开着。');
+      return;
+    }
+    toast(r.message || '已请扩展按页签核对后关闭。不会结束整个浏览器进程。');
+    hideEodModal();
+    if (persist.snapshotId) await showSnapshots(persist.snapshotId);
+  }, true);
+}
+
+async function eodPersistViaExtension() {
+  const status = document.getElementById('eodStatus');
+  if (status) status.textContent = '正在请已配对扩展保存此刻打开的页签。若弹出页是关闭的，可能要等几十秒；也可打开弹出页立即执行。保存完成前不会关闭任何页签。';
+  setEodPrimary('正在保存…', null);
+  const r = await hub.eodCapture();
+  if (!r || !r.ok || !r.persisted) {
+    if (status) status.textContent = (r && r.error) || '保存失败，已中止关闭。浏览器里的页签都还开着。';
+    setEodPrimary('改用会话文件预览', async () => eodStartSessionFile());
+    return;
+  }
+  await eodAfterPersist({
+    ok: true,
+    persisted: true,
+    source: 'extension',
+    snapshotId: r.snapshotId,
+    tabCount: r.tabCount,
+    extensionId: r.extensionId,
+    message: r.message,
+  });
+}
+
+async function eodStartSessionFile() {
+  const eod = eodApi();
+  const previewBox = document.getElementById('eodPreview');
+  const status = document.getElementById('eodStatus');
+  previewBox.classList.remove('hidden');
+  previewBox.innerHTML = '';
+  if (status) status.textContent = eodState.plan.persistHonesty;
+  const listed = await hub.sessionFileListProfiles();
+  if (!listed.ok) {
+    previewBox.appendChild(el('p', 'warn', listed.error || '无法列出配置'));
+    setEodPrimary('关闭', async () => hideEodModal());
+    return;
+  }
+  const profiles = listed.profiles || [];
+  const preferred = eod.pickPreferredSessionProfile(profiles);
+  if (!preferred) {
+    previewBox.appendChild(el('p', 'warn', '没有找到带会话文件的 Chrome / Edge 配置。无法在未配对时自动保存已打开的页签。浏览器页签都还开着。'));
+    setEodPrimary('去安装扩展', async () => { hideEodModal(); await startGuidedExtensionInstall('chrome'); });
+    return;
+  }
+  const select = el('select', 'session-file-select');
+  for (const p of profiles) {
+    const opt = document.createElement('option');
+    opt.value = p.key;
+    opt.textContent = `${p.browserName} · ${p.profile}` + (p.hasSessionFiles ? '' : '（未发现会话文件）');
+    if (!p.hasSessionFiles) opt.disabled = true;
+    if (preferred && p.key === preferred.key) opt.selected = true;
+    select.appendChild(opt);
+  }
+  previewBox.appendChild(select);
+  const view = el('div');
+  previewBox.appendChild(view);
+  let lastPreview = null;
+  const expanded = new Set();
+  const pages = new Map();
+  async function runPreview() {
+    lastPreview = null;
+    view.innerHTML = '';
+    const r = await hub.sessionFilePreview(select.value);
+    if (!r.ok) {
+      view.appendChild(el('p', 'warn', r.error || '预览失败'));
+      if (r.honesty) view.appendChild(el('p', 'muted', r.honesty));
+      setEodPrimary('重新预览', runPreview);
+      return;
+    }
+    lastPreview = r;
+    eodState.preview = r;
+    if (r.honesty) view.appendChild(el('p', (r.stale || r.locked) ? 'warn' : 'muted', r.honesty));
+    renderPagedWindows(view, r.windows || [], {
+      expanded,
+      pages,
+      onToggle: (i) => { if (expanded.has(i)) expanded.delete(i); else expanded.add(i); renderPagedWindows(view, r.windows || [], { expanded, pages, onToggle(j){ this.onToggle(j); }, onPage(j, p){ this.onPage(j, p); } }); },
+      onPage: (i, p) => { pages.set(i, p); expanded.add(i); runPreviewRender(); },
+    });
+    setEodPrimary('确认保存这份会话快照', async () => {
+      if (!lastPreview || !lastPreview.previewId) { toast('请先预览'); return; }
+      const ok = await askConfirm((lastPreview.honesty || '') + ' 确认把这次预览到的页签保存为本地快照？不会关闭浏览器。这可能不是此刻页签条。', '确认保存');
+      if (!ok) return;
+      const saved = await hub.sessionFileSave({ previewId: lastPreview.previewId, confirmed: true });
+      if (!saved.ok) {
+        toast(saved.error || '保存失败，已中止关闭。浏览器里的页签都还开着。');
+        return;
+      }
+      const snap = saved.snapshot || {};
+      await eodAfterPersist({
+        ok: true,
+        persisted: true,
+        source: 'session-file',
+        snapshotId: snap.id,
+        tabCount: snap.tabCount,
+        extensionId: '',
+        message: saved.message,
+      });
+    });
+  }
+  function runPreviewRender() {
+    if (!lastPreview) return;
+    const honesty = view.querySelector('p');
+    renderPagedWindows(view, lastPreview.windows || [], {
+      expanded,
+      pages,
+      onToggle: (i) => { if (expanded.has(i)) expanded.delete(i); else expanded.add(i); runPreviewRender(); },
+      onPage: (i, p) => { pages.set(i, p); expanded.add(i); runPreviewRender(); },
+    });
+    if (honesty && honesty.parentNode !== view) view.insertBefore(honesty, view.firstChild);
+  }
+  select.onchange = () => runPreview().catch((e) => toast(e.message || String(e)));
+  await runPreview();
+}
+
+async function startEndOfDayFlow() {
+  const eod = eodApi();
+  const modal = document.getElementById('eodModal');
+  if (!eod || !modal) { toast('无法打开「关闭浏览器并记录」'); return; }
+  let desc = { listening: false, recentlySeen: false };
+  try {
+    const st = await hub.bridgeStatus();
+    const cap = window.TraceHubCapabilities;
+    desc = cap ? cap.describeBridge(st) : st;
+  } catch (e) { desc = { listening: false, recentlySeen: false }; }
+  const plan = eod.planEndOfDay(desc);
+  eodState = { phase: 'intro', plan, persist: null, organize: null, preview: null };
+  const heading = modal.querySelector('h3');
+  if (heading) heading.textContent = eod.actionButtonLabel ? eod.actionButtonLabel() : '关闭浏览器并记录';
+  document.getElementById('eodIntro').textContent = plan.persistHonesty + ' ' + plan.organizeNote + ' ' + plan.closeHonesty;
+  document.getElementById('eodStatus').textContent = '';
+  document.getElementById('eodPreview').classList.add('hidden');
+  document.getElementById('eodPreview').innerHTML = '';
+  document.getElementById('eodOrganize').classList.add('hidden');
+  document.getElementById('eodOrganize').innerHTML = '';
+  document.getElementById('eodCloseBox').classList.add('hidden');
+  document.getElementById('eodCancel').onclick = () => hideEodModal();
+  if (plan.persistVia === 'extension') {
+    setEodPrimary('请扩展保存此刻页签', eodPersistViaExtension);
+  } else {
+    setEodPrimary('预览并保存会话文件', eodStartSessionFile);
+  }
+  modal.classList.remove('hidden');
+}
+
+let eodState = { phase: 'idle', plan: null, persist: null, organize: null, preview: null };
+
+async function runSnapLibrarySearch(query) {
+  const box = document.getElementById('snapLibraryHits');
+  if (!box) return;
+  const q = String(query || '').trim();
+  if (q.length < 2) { box.classList.add('hidden'); box.innerHTML = ''; return; }
+  const r = await hub.snapshotSearch(q);
+  box.innerHTML = '';
+  const matches = (r && r.matches) || [];
+  if (!matches.length) {
+    box.appendChild(el('div', 'muted', '没有找到匹配的已保存页签'));
+    box.classList.remove('hidden');
+    return;
+  }
+  for (const m of matches.slice(0, 40)) {
+    const row = el('div', 'hit');
+    row.appendChild(el('div', null, m.title || m.url));
+    row.appendChild(el('div', 'muted', (m.snapshotTitle || '未命名快照') + ' · ' + (m.domain || m.url || '')));
+    row.onclick = () => showSnapshots(m.snapshotId);
+    box.appendChild(row);
+  }
+  if (r.hitLimit) box.appendChild(el('div', 'muted', '结果已截断，请把关键词写得更具体'));
+  box.classList.remove('hidden');
+}
+
+
 
 async function showSnapshots(selectId) {
   state.mode = 'snapshots';
@@ -3084,10 +3607,8 @@ async function showSnapshots(selectId) {
     const st = await hub.bridgeStatus();
     bridgeDesc = window.TraceHubCapabilities ? window.TraceHubCapabilities.describeBridge(st) : st;
   } catch (e) { bridgeDesc = null; }
-  body.appendChild(snapIntro(bridgeDesc));
+  body.appendChild(snapIntro(bridgeDesc, { empty: !snapState.list.length }));
   if (!snapState.list.length) {
-    const ui = window.TraceHubSessionFileUi;
-    body.appendChild(emptyState('layers', ui ? ui.emptyWorkspaceHint() : '还没有页签快照。可先从会话文件读取（无需扩展），或安装扩展。不会从浏览历史猜测活动标签。', '从会话文件读取', () => startSessionFileCapture()));
     maybeStartPendingSessionFileCapture();
     return;
   }
@@ -3213,50 +3734,36 @@ async function showSessionFileCapture() {
   await loadProfiles();
 }
 
-function snapIntro(bridgeDesc) {
-  const cap = window.TraceHubCapabilities;
+function snapHeroCopy(paired) {
   const ui = sessionFileUi();
-  const box = el('div', 'dash-section');
-  box.appendChild(el('div', 'dash-title', '关机前整理（手动，不接管系统关机）'));
-  box.appendChild(el('p', 'muted', '场景：关机前开了很多页签，不敢关。可以先用会话文件读取当时已写盘的页签并保存快照（无需扩展，可能不是此刻页签条）；扩展是可选增强，用于更接近实时的页签、按分组恢复和按 tabId 关闭。默认只保存、不关闭。不能恢复登录状态、未提交表单或滚动位置。Firefox 活动页签本轮不在范围内。'));
-  const sessionBar = el('div', 'snap-toolbar');
-  const sessionBtn = el('button', 'primary', ui ? ui.entryTitle() : '从会话文件读取页签（无需扩展）');
-  sessionBtn.onclick = () => startSessionFileCapture();
-  sessionBar.appendChild(sessionBtn);
-  box.appendChild(sessionBar);
-  if (ui) box.appendChild(el('p', 'muted', ui.entryIntro()));
-  const d = bridgeDesc || { listening: false, recentlySeen: false };
-  const portLabel = d.port ? `127.0.0.1:${d.port}` : '127.0.0.1';
-  if (d.recentlySeen) {
-    box.appendChild(el('p', 'muted', `已检测到扩展最近在本机 ${portLabel} 桥上有活动。扩展可作为可选增强：在要整理的窗口用弹出页保存更接近实时的页签。扩展选项里的端口必须与此一致。`));
-  } else if (d.listening) {
-    box.appendChild(el('p', 'muted', `本机桥已在 ${portLabel} 监听，但还没有检测到已配对的扩展。没有扩展时，仍可用上方的会话文件读取。要按原布局恢复或按页签关闭，请把扩展选项中的端口设为 ${d.port || '与设置中相同'} 并完成配对。`));
-  } else {
-    box.appendChild(el('p', 'muted', '页签桥当前未监听。会话文件读取不依赖页签桥。若要使用扩展，请在设置中检查端口。'));
-  }
-  box.appendChild(el('div', 'dash-title', d.recentlySeen ? '扩展已连接（可选增强）' : '可选：安装扩展以获得实时页签、分组恢复和按页签关闭'));
+  if (ui && ui.workspaceHeroCopy) return ui.workspaceHeroCopy(paired);
+  return {
+    title: '关机前整理',
+    lead: '先保存打开的页签，再整理最近的浏览记录，最后经你确认才考虑关闭。',
+    honesty: paired
+      ? '不能保护未保存的表单。关闭时可能不会弹出“离开此页”，也不会结束整个浏览器进程。'
+      : '未装扩展时，保存的可能不是此刻正在看的页签，也不能替你精确关闭。请保存后自己在浏览器里关窗口。不能保护未保存的表单。',
+    primary: '关闭浏览器并记录',
+    moreLabel: '更多选项 / 装扩展',
+  };
+}
+
+function appendSnapMoreOptions(box) {
+  const cap = window.TraceHubCapabilities;
+  const details = el('details', 'snap-more');
+  details.appendChild(el('summary', null, '更多选项 / 装扩展'));
+  details.appendChild(el('p', 'muted', '扩展不是必须的。装了之后才能读取此刻打开的页签，并在你确认后按页签关闭。应用不会替你静默安装，也不会结束浏览器进程。若扩展已安装但仍连不上，请把扩展选项中的端口设为与设置中的页签桥端口一致。'));
   if (cap) {
-    if (!d.recentlySeen) {
-      const steps = el('ol', 'setup-steps');
-      for (const s of (cap.quickInstallSteps ? cap.quickInstallSteps() : cap.extensionSetupSteps())) {
-        steps.appendChild(el('li', null, s));
-      }
-      box.appendChild(steps);
-      if (cap.webStoreFutureNote) box.appendChild(el('p', 'muted', cap.webStoreFutureNote()));
+    const steps = el('ol', 'setup-steps');
+    for (const s of (cap.quickInstallSteps ? cap.quickInstallSteps() : cap.extensionSetupSteps())) {
+      steps.appendChild(el('li', null, s));
     }
-    const lists = cap.withoutExtensionCapabilities();
-    box.appendChild(el('div', 'muted', '不装扩展时可以使用：'));
-    const ok = el('ul', 'capability-list');
-    for (const s of lists.available) ok.appendChild(el('li', null, s));
-    box.appendChild(ok);
-    box.appendChild(el('div', 'muted', '仍需要扩展才能使用：'));
-    const no = el('ul', 'capability-list unavailable');
-    for (const s of lists.unavailable) no.appendChild(el('li', null, s));
-    box.appendChild(no);
+    details.appendChild(steps);
+    if (cap.webStoreFutureNote) details.appendChild(el('p', 'muted', cap.webStoreFutureNote()));
   }
   const bar = el('div', 'snap-toolbar');
   const ext = el('button', null, '打开扩展目录');
-  ext.onclick = () => hub.openExtensionDir();
+  ext.onclick = () => startGuidedExtensionInstall();
   const chromePage = el('button', null, '打开 Chrome 扩展页');
   chromePage.onclick = () => openOfficialExtensionsPage('chrome');
   const edgePage = el('button', null, '打开 Edge 扩展页');
@@ -3266,7 +3773,50 @@ function snapIntro(bridgeDesc) {
   const imp = el('button', null, '导入 JSON 快照');
   imp.onclick = () => document.getElementById('snapFile').click();
   bar.appendChild(ext); bar.appendChild(chromePage); bar.appendChild(edgePage); bar.appendChild(pair); bar.appendChild(imp);
+  details.appendChild(bar);
+  box.appendChild(details);
+}
+
+function snapIntro(bridgeDesc, opts) {
+  const options = opts || {};
+  const d = bridgeDesc || { listening: false, recentlySeen: false };
+  const copy = snapHeroCopy(!!d.recentlySeen);
+  const box = el('div', 'dash-section snap-hero' + (options.compact ? ' compact' : ''));
+  if (options.compact) {
+    const bar = el('div', 'snap-hero-actions');
+    const primary = el('button', 'primary', copy.primary);
+    primary.onclick = () => startEndOfDayFlow();
+    bar.appendChild(primary);
+    box.appendChild(bar);
+    box.appendChild(el('p', 'muted snap-hero-honesty', copy.honesty));
+    appendSnapMoreOptions(box);
+    return box;
+  }
+  box.appendChild(el('div', 'dash-title', copy.title));
+  box.appendChild(el('p', 'snap-hero-lead', copy.lead));
+  const steps = el('ol', 'snap-hero-steps');
+  steps.appendChild(el('li', null, '保存当前打开的页签'));
+  steps.appendChild(el('li', null, '整理最近的浏览记录'));
+  steps.appendChild(el('li', null, '确认后关闭浏览器（能关再关）'));
+  box.appendChild(steps);
+  const ui = sessionFileUi();
+  const bar = el('div', 'snap-hero-actions');
+  const primary = el('button', 'primary', copy.primary);
+  primary.onclick = () => startEndOfDayFlow();
+  bar.appendChild(primary);
+  if (options.empty && ui && ui.emptyWorkspaceButton) {
+    const first = el('button', null, ui.emptyWorkspaceButton());
+    first.onclick = () => startEndOfDayFlow();
+    bar.appendChild(first);
+  }
   box.appendChild(bar);
+  if (options.empty) {
+    box.appendChild(el('p', 'muted snap-hero-empty', ui && ui.emptyWorkspaceHint
+      ? ui.emptyWorkspaceHint()
+      : '还没有保存过页签。先把当前打开的页面存下来。'));
+  }
+  box.appendChild(el('p', 'muted snap-hero-honesty', copy.honesty));
+  appendSnapMoreOptions(box);
   return box;
 }
 
@@ -3301,7 +3851,8 @@ async function openSnapshotDetail(id) {
     const st = await hub.bridgeStatus();
     bridgeDesc = window.TraceHubCapabilities ? window.TraceHubCapabilities.describeBridge(st) : st;
   } catch (e) { bridgeDesc = null; }
-  body.appendChild(snapIntro(bridgeDesc));
+  if (!snapState.inspect || !snapState.current || snapState.current.id !== id) resetInspectState();
+  body.appendChild(snapIntro(bridgeDesc, { compact: true }));
   const head = el('div', 'dash-section');
   head.appendChild(el('div', 'dash-title', s.title));
   const ui = sessionFileUi();
@@ -3346,6 +3897,7 @@ async function openSnapshotDetail(id) {
   body.appendChild(bar);
   body.appendChild(el('p', 'muted', 'AI 补充会使用你在设置里保存的接口，默认只发送网址和标题，不会把整页正文发出。失败时保留本地预分类，页签不会丢失。'));
 
+  if (renderSnapshotInspect(s, body)) return;
   const groups = new Map();
   for (const w of s.windows || []) {
     for (const t of w.tabs || []) {
@@ -3470,11 +4022,11 @@ async function confirmClose() {
   if (id) await openSnapshotDetail(id);
 }
 
-async function beginRestore(s, group, skipDuplicates = false, offset = 0) {
-  const planWrap = await hub.snapshotRestorePlan({ id: s.id, group, skipDuplicates, batchSize: 8, offset: offset || 0 });
+async function beginRestore(s, group, skipDuplicates = false, offset = 0, windowIndex) {
+  const planWrap = await hub.snapshotRestorePlan({ id: s.id, group, skipDuplicates, batchSize: 8, offset: offset || 0, windowIndex });
   if (!planWrap.ok) { toast(planWrap.error || '无法准备恢复'); return; }
   const plan = planWrap.plan;
-  snapState.restorePlan = { id: s.id, group, skipDuplicates, offset: offset || 0, plan, snapshot: s };
+  snapState.restorePlan = { id: s.id, group, skipDuplicates, offset: offset || 0, windowIndex, plan, snapshot: s };
   const ui = sessionFileUi();
   let extNote = '';
   if (s.source === 'session-file') {
@@ -3521,6 +4073,7 @@ async function confirmRestore() {
   const r = await hub.snapshotRestoreBatch({
     id: ctx.id, group: ctx.group, skipDuplicates: ctx.skipDuplicates,
     batchSize: 8, offset: ctx.offset, confirmed: true, largeConfirmed,
+    windowIndex: ctx.windowIndex,
   });
   if (!r.ok) toast(r.error || r.message || '恢复失败');
   else if (r.via === 'session-file-window-reopen') toast(r.message || '已按窗口请目标浏览器重新打开网址。这不是扩展按布局恢复。');
@@ -3550,6 +4103,7 @@ async function maybeContinueSessionReopen(result) {
   const r = await hub.snapshotRestoreBatch({
     id: ctx.id, group: ctx.group, skipDuplicates: ctx.skipDuplicates,
     batchSize: 8, offset: nextOffset, confirmed: true, largeConfirmed: true,
+    windowIndex: ctx.windowIndex,
   });
   if (!r.ok) { toast(r.error || r.message || '下一批打开失败'); return; }
   toast(r.message || '已按窗口请目标浏览器打开下一批网址。这不是扩展按布局恢复。');
@@ -3572,6 +4126,7 @@ async function maybeContinueRestoreAfterAck(commandResult) {
   const r = await hub.snapshotRestoreBatch({
     id: ctx.id, group: ctx.group, skipDuplicates: ctx.skipDuplicates,
     batchSize: 8, offset: ctx.offset, confirmed: true,
+    windowIndex: ctx.windowIndex,
   });
   if (!r.ok) { toast(r.error || r.message || '下一批恢复失败'); return; }
   toast(r.message || '已发出下一批恢复请求');
@@ -3600,6 +4155,21 @@ async function setupSnapshots() {
   const rec = (id, fn) => { const n = document.getElementById(id); if (n) n.onclick = fn; };
   rec('snapRefresh', () => showSnapshots(snapState.current && snapState.current.id));
   rec('snapImport', () => document.getElementById('snapFile').click());
+  const libSearch = document.getElementById('snapLibrarySearch');
+  if (libSearch) {
+    let libTimer = null;
+    const runLib = () => runSnapLibrarySearch(libSearch.value);
+    libSearch.addEventListener('input', () => {
+      if (libTimer) clearTimeout(libTimer);
+      libTimer = setTimeout(runLib, 200);
+    });
+    libSearch.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        if (libTimer) clearTimeout(libTimer);
+        runLib();
+      }
+    });
+  }
   rec('snapCloseCancel', async () => {
     document.getElementById('snapCloseModal').classList.add('hidden');
     if (snapState.closeId) await hub.snapshotCancelClose(snapState.closeId);
@@ -3694,6 +4264,8 @@ function showLiveTabPermissionModal() {
   if (chromeBtn) chromeBtn.onclick = () => openOfficialExtensionsPage('chrome');
   if (edgeBtn) edgeBtn.onclick = () => openOfficialExtensionsPage('edge');
   if (copyTok) copyTok.onclick = () => copyPairingToken();
+  const prepare = document.getElementById('liveTabPermPrepare');
+  if (prepare) prepare.onclick = () => startGuidedExtensionInstall();
   modal.classList.remove('hidden');
 }
 
@@ -4085,6 +4657,10 @@ async function init() {
     toast('已清除本机保存的密钥');
   };
   document.getElementById('cfgOpenExt').onclick = () => hub.openExtensionDir();
+  {
+    const prep = document.getElementById('cfgPrepareExt');
+    if (prep) prep.onclick = () => startGuidedExtensionInstall();
+  }
   const cfgChromeExt = document.getElementById('cfgOpenChromeExt');
   if (cfgChromeExt) cfgChromeExt.onclick = () => openOfficialExtensionsPage('chrome');
   const cfgEdgeExt = document.getElementById('cfgOpenEdgeExt');

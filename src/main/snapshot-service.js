@@ -17,6 +17,7 @@ function extensionDir(app) {
 async function startBridge(config, store, { onSnapshotSaved } = {}) {
   if (!config.get().bridgeEnabled) return null;
   const commandMeta = new Map();
+  const captureWaiters = new Map();
   const bridge = new TabBridge({
     port: (config.get().bridgePort == null || config.get().bridgePort === '') ? 17862 : Number(config.get().bridgePort),
 
@@ -82,6 +83,17 @@ async function startBridge(config, store, { onSnapshotSaved } = {}) {
       if (onSnapshotSaved) onSnapshotSaved({ id: sid, commandResult: body });
     },
   });
+  const rawOnResult = bridge.onCommandResult.bind(bridge);
+  bridge.onCommandResult = async (body) => {
+    try { await rawOnResult(body); } finally {
+      if (body && body.commandId && captureWaiters.has(body.commandId)) {
+        const fn = captureWaiters.get(body.commandId);
+        captureWaiters.delete(body.commandId);
+        try { fn(body); } catch (e) { /* waiter already settled */ }
+      }
+    }
+  };
+  bridge._captureWaiters = captureWaiters;
   if (store && typeof snap.clearStaleInFlight === 'function') {
     try {
       snap.clearStaleInFlight(store);
@@ -117,7 +129,9 @@ async function startBridge(config, store, { onSnapshotSaved } = {}) {
             closedCount: 0,
             message: type === 'close'
               ? '关闭指令已过期，扩展未在有效期内执行'
-              : '扩展未在有效期内打开页签（可能离线或未轮询）',
+              : ((type === 'capture' || type === 'save')
+                ? '保存指令已过期，扩展未在有效期内执行。页签没有被关闭。'
+                : '扩展未在有效期内打开页签（可能离线或未轮询）'),
           }).catch(() => {});
         }
       } catch (e) { /* ignore */ }
@@ -163,10 +177,135 @@ function registerSnapshotIpc({ ipcMain, store, config, getBridge, dialog, shell,
 
   ipcMain.handle('domain:count', async (_e, domain) => ({ count: snap.countByDomain(store, domain) }));
 
+  function stageSideloadExtension() {
+    const inst = require('../shared/extension-install');
+    const src = extensionDir(app);
+    const dest = path.join(app.getPath('userData'), 'sideload-extension');
+    return inst.stageExtensionForSideload(src, dest, fs, path);
+  }
+
   ipcMain.handle('extension:open-dir', async () => {
-    const dir = extensionDir(app);
+    const staged = stageSideloadExtension();
+    const dir = staged.ok ? staged.destDir : extensionDir(app);
     await shell.openPath(dir);
-    return { ok: true, path: dir };
+    return { ok: true, path: dir, staged: !!staged.ok, error: staged.ok ? undefined : staged.error };
+  });
+
+  ipcMain.handle('extension:prepare-sideload', async (_e, { browserId } = {}) => {
+    const inst = require('../shared/extension-install');
+    const staged = stageSideloadExtension();
+    if (!staged.ok) return staged;
+    try { await require('electron').clipboard.writeText(staged.destDir); } catch (e) { /* 复制失败不阻断 */ }
+    try { await shell.openPath(staged.destDir); } catch (e) { /* 打开失败时仍返回路径 */ }
+    let openedPage = null;
+    const id = browserId === 'edge' ? 'edge' : (browserId === 'chrome' ? 'chrome' : '');
+    if (id) {
+      try {
+        const { openExtensionsManagementPage } = require('./browser-launch');
+        openedPage = await openExtensionsManagementPage(id);
+      } catch (e) {
+        openedPage = { ok: false, error: e.message || String(e) };
+      }
+    }
+    return {
+      ok: true,
+      path: staged.destDir,
+      manifestVersion: staged.manifestVersion,
+      copied: staged.copied,
+      updated: staged.updated,
+      openedPage,
+      message: inst.oneClickSuccessMessage(staged.destDir),
+      explanation: inst.cannotAutoInstallExplanation(),
+    };
+  });
+
+  ipcMain.handle('snapshot:search', async (_e, query) => {
+    try { return snap.searchSnapshotLibrary(store, query); }
+    catch (e) { return { query: String(query || ''), matches: [], error: e.message || String(e) }; }
+  });
+
+  ipcMain.handle('eod:capture', async () => {
+    const inst = require('../shared/end-of-day');
+    const bridge = getBridge && getBridge();
+    if (!bridge || !bridge.listeningPort) {
+      return { ok: false, persisted: false, error: '本机页签桥未监听，无法请扩展保存此刻打开的页签。浏览器里的页签都还开着。' };
+    }
+    if (!extSession.isRecentlySeen(bridge.lastSeenAt)) {
+      return { ok: false, persisted: false, error: '最近没有检测到已配对的扩展，无法保存此刻页签条。浏览器里的页签都还开着。可改用会话文件读取（可能是旧档）。' };
+    }
+    const audience = { extensionId: bridge.lastExtensionId || '', browserId: '' };
+    const cmd = bridge.enqueueCommand('capture', { requestedAt: Date.now() }, audience);
+    const queued = extSession.describeQueuedCommand({
+      kind: 'capture',
+      recentlySeen: true,
+      lastExtensionId: bridge.lastExtensionId,
+      expectedExtensionId: audience.extensionId,
+    });
+    const waitMs = inst.CAPTURE_WAIT_MS;
+    const body = await new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        resolve({ commandId: cmd.id, type: 'capture', ok: false, timedOut: true, message: '等待扩展保存超时。请打开扩展弹出页以便立即执行。页签没有被关闭。' });
+      }, waitMs);
+      const waiters = bridge._captureWaiters;
+      if (!waiters || typeof waiters.set !== 'function') {
+        clearTimeout(timer);
+        resolve({ commandId: cmd.id, type: 'capture', ok: false, message: '内部错误：无法等待扩展保存回执。页签没有被关闭。' });
+        return;
+      }
+      waiters.set(cmd.id, (result) => {
+        clearTimeout(timer);
+        resolve(result);
+      });
+    });
+    if (body && body.ok && body.snapshotId) {
+      const saved = snap.getSnapshot(store, body.snapshotId);
+      return {
+        ok: true,
+        persisted: !!(saved && saved.persisted),
+        source: 'extension',
+        snapshotId: body.snapshotId,
+        tabCount: (saved && saved.tabCount) || body.tabCount || 0,
+        extensionId: (saved && saved.extensionId) || bridge.lastExtensionId || '',
+        message: body.message || queued.message,
+      };
+    }
+    return {
+      ok: false,
+      persisted: false,
+      error: (body && (body.message || body.error)) || '扩展未能保存页签，已中止关闭。浏览器里的页签都还开着。',
+      timedOut: !!(body && body.timedOut),
+    };
+  });
+
+  ipcMain.handle('eod:organize-history', async () => {
+    const { dayKeyShanghai } = require('./day-tz');
+    const day = dayKeyShanghai(Date.now());
+    const sync = getSync && getSync();
+    let syncError = '';
+    if (sync && typeof sync.syncOnce === 'function') {
+      try { await sync.syncOnce(false); } catch (e) { syncError = e.message || String(e); }
+    }
+    if (sync && typeof sync.repairDay === 'function') {
+      try { await sync.repairDay(day); } catch (e) { if (!syncError) syncError = e.message || String(e); }
+    }
+    const stats = store.statsForDay(day);
+    const items = store.timelineForDay(day) || [];
+    const categorized = core.localPreCategorize(items.map((it) => ({ url: it.url, domain: it.domain, title: it.title })));
+    const cats = new Map();
+    for (const t of categorized) {
+      const name = t.category || '其他';
+      cats.set(name, (cats.get(name) || 0) + 1);
+    }
+    return {
+      ok: true,
+      day,
+      visits: stats.visits,
+      distinctUrls: stats.distinctUrls,
+      distinctDomains: stats.distinctDomains,
+      topDomains: stats.topDomains || [],
+      categories: [...cats.entries()].sort((a, b) => b[1] - a[1]).map(([name, count]) => ({ name, count })),
+      syncError: syncError || '',
+    };
   });
 
   ipcMain.handle('extension:open-management-page', async (_e, browserId) => {
@@ -320,28 +459,31 @@ function registerSnapshotIpc({ ipcMain, store, config, getBridge, dialog, shell,
     return { ok: true, snapshot: s };
   });
 
-  ipcMain.handle('snapshot:restore-plan', async (_e, { id, group, skipDuplicates, batchSize, offset }) => {
+  ipcMain.handle('snapshot:restore-plan', async (_e, { id, group, skipDuplicates, batchSize, offset, windowIndex }) => {
     const s = snap.getSnapshot(store, id);
     if (!s || !s.persisted) return { ok: false, error: '找不到已保存的快照' };
-    if (s.source === 'session-file') return sessionFile.sessionFileRestorePlan(s, { offset: offset || 0 });
+    if (s.source === 'session-file') return sessionFile.sessionFileRestorePlan(s, { offset: offset || 0, windowIndex });
     let tabs = core.flattenTabs(s);
     if (group) tabs = tabs.filter((t) => (t.userGroup || t.category) === group);
+    if (windowIndex != null && windowIndex !== '') tabs = tabs.filter((t) => Number(t.windowIndex) === Number(windowIndex));
     const plan = core.batchRestorePlan(tabs, { batchSize, offset, skipDuplicates: !!skipDuplicates });
     return { ok: true, plan, limitation: plan.limitation, snapshotTitle: s.title };
   });
 
-  ipcMain.handle('snapshot:restore-batch', async (_e, { id, group, skipDuplicates, batchSize, offset, confirmed, largeConfirmed }) => {
+  ipcMain.handle('snapshot:restore-batch', async (_e, { id, group, skipDuplicates, batchSize, offset, confirmed, largeConfirmed, windowIndex }) => {
     if (!confirmed) return { ok: false, error: '恢复已取消' };
     const s = snap.getSnapshot(store, id);
     if (!s || !s.persisted) return { ok: false, error: '找不到已保存的快照' };
     let tabs = core.flattenTabs(s);
     if (group) tabs = tabs.filter((t) => (t.userGroup || t.category) === group);
+    if (windowIndex != null && windowIndex !== '') tabs = tabs.filter((t) => Number(t.windowIndex) === Number(windowIndex));
     const plan = core.batchRestorePlan(tabs, { batchSize, offset, skipDuplicates: !!skipDuplicates });
     if (s.source === 'session-file') {
       const r = await sessionFile.restoreSessionFileSnapshot(s, {
         store,
         largeConfirmed: !!largeConfirmed,
         offset: offset || 0,
+        windowIndex,
       });
       return {
         ok: !!r.ok,

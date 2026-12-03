@@ -595,26 +595,44 @@ class Store {
   }
 
   // -------- website thumbnails --------
-  setThumb(url, file, failed = false) {
+  setThumb(url, file, failed = false, capturedAt = Date.now()) {
     this.db.run(
       `INSERT INTO thumbs(url, file, captured_at, failed) VALUES(?, ?, ?, ?)
        ON CONFLICT(url) DO UPDATE SET file = excluded.file, captured_at = excluded.captured_at, failed = excluded.failed`,
-      [url, file || null, Date.now(), failed ? 1 : 0]
+      [url, file || null, Number(capturedAt) || 0, failed ? 1 : 0]
     );
     this._scheduleSave();
   }
 
-  urlsNeedingThumb(limit = 2) {
+  listCapturedThumbs() {
     return queryAll(
       this.db,
-      `SELECT v.url, MAX(v.visit_time) AS t
+      `SELECT url, file, captured_at, failed FROM thumbs WHERE failed = 0 AND file IS NOT NULL`
+    ).map((r) => ({
+      url: r.url,
+      file: r.file,
+      capturedAt: Number(r.captured_at) || 0,
+      failed: !!r.failed,
+    }));
+  }
+
+  // 尚未截过的网址优先；失败（含被判为空帧）的记录在冷却后再试，避免永远占住队列。
+  urlsNeedingThumb(limit = 2, now = Date.now(), retryAfterMs = 6 * 60 * 60 * 1000) {
+    const retryBefore = Number(now) - Number(retryAfterMs);
+    return queryAll(
+      this.db,
+      `SELECT v.url, MAX(v.visit_time) AS t, th.url AS thumb_url
          FROM visits v
          LEFT JOIN thumbs th ON th.url = v.url
-        WHERE th.url IS NULL AND v.url LIKE 'http%'
+        WHERE v.url LIKE 'http%'
+          AND (
+            th.url IS NULL
+            OR (th.failed = 1 AND th.captured_at <= ?)
+          )
         GROUP BY v.url
-        ORDER BY t DESC
+        ORDER BY CASE WHEN thumb_url IS NULL THEN 0 ELSE 1 END, t DESC
         LIMIT ?`,
-      [limit]
+      [retryBefore, limit]
     ).map((r) => r.url);
   }
 
