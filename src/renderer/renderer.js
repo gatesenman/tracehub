@@ -3132,17 +3132,16 @@ function sessionFreshness() { return window.TraceHubSessionFreshness || null; }
 
 function renderTodayHeaderActions(headerActions, day) {
   const api = todayActions();
-  let hasAiKey = false;
   const plan = api && api.planTodayHeaderActions
-    ? api.planTodayHeaderActions({ hasAiKey })
+    ? api.planTodayHeaderActions({ hasAiKey: false })
     : {
       primary: [{ id: 'eod', label: '关闭浏览器并记录', kind: 'primary', title: '' }],
-      secondary: [{ id: 'reopen', label: '重开今日访问过的页面', kind: 'secondary', title: '' }],
-      overflow: { label: '更多', items: [
-        { id: 'save-only', label: '只保存已打开的页签，不关闭', title: '' },
-        { id: 'repair', label: '重新同步这一天', title: '' },
-        { id: 'curate', label: '整理今日历史（本地规则）', title: '' },
-      ] },
+      secondary: [
+        { id: 'reopen', label: '重开今日访问过的页面', kind: 'secondary', title: '' },
+        { id: 'save-only', label: '只保存已打开的页签，不关闭', kind: 'secondary', title: '' },
+        { id: 'repair', label: '重新同步这一天', kind: 'secondary', title: '' },
+        { id: 'curate', label: '整理今日历史（本地规则）', kind: 'secondary', title: '' },
+      ],
     };
   const run = (id) => {
     if (id === 'eod') return startEndOfDayFlow();
@@ -3151,47 +3150,30 @@ function renderTodayHeaderActions(headerActions, day) {
     if (id === 'repair') return repairVisibleDay(day);
     if (id === 'curate') return curateTodayFlow();
   };
+  const buttons = {};
   const addBtn = (item, cls) => {
     const btn = el('button', cls, item.label);
     if (item.title) btn.title = item.title;
+    btn.dataset.action = item.id;
     btn.onclick = () => Promise.resolve(run(item.id)).catch((e) => toast(e.message || String(e)));
     headerActions.appendChild(btn);
+    buttons[item.id] = btn;
     return btn;
   };
   for (const item of plan.primary || []) addBtn(item, 'restore-btn primary');
   for (const item of plan.secondary || []) addBtn(item, 'restore-btn');
-  const overflow = plan.overflow;
-  if (overflow && overflow.items && overflow.items.length) {
-    const details = el('details', 'header-more');
-    const sum = document.createElement('summary');
-    sum.className = 'restore-btn';
-    sum.textContent = overflow.label || '更多';
-    details.appendChild(sum);
-    const menu = el('div', 'header-more-menu');
-    for (const item of overflow.items) {
-      const btn = el('button', item.id === 'curate' ? 'text-btn' : '', item.label);
-      if (item.title) btn.title = item.title;
-      btn.onclick = () => {
-        details.open = false;
-        Promise.resolve(run(item.id)).catch((e) => toast(e.message || String(e)));
-      };
-      menu.appendChild(btn);
+  // 五个入口都留在顶栏。若已配置 AI，把本地规则按钮改成对应文案。
+  hub.getConfig().then((cfg) => {
+    const hasKey = !!(cfg && cfg.ai && cfg.ai.hasKey);
+    if (!hasKey || !api) return;
+    const next = api.planTodayHeaderActions({ hasAiKey: true });
+    const curate = (next.secondary || []).find((it) => it.id === 'curate');
+    const btn = buttons.curate;
+    if (curate && btn) {
+      btn.textContent = curate.label;
+      btn.title = curate.title || '';
     }
-    details.appendChild(menu);
-    headerActions.appendChild(details);
-    // 异步补上是否已配置 AI，避免五个主按钮挤成一排后再改布局。
-    hub.getConfig().then((cfg) => {
-      const hasKey = !!(cfg && cfg.ai && cfg.ai.hasKey);
-      if (!hasKey || !api) return;
-      const next = api.planTodayHeaderActions({ hasAiKey: true });
-      const curate = (next.overflow.items || []).find((it) => it.id === 'curate');
-      const btn = menu.querySelector('button:last-child');
-      if (curate && btn) {
-        btn.textContent = curate.label;
-        btn.title = curate.title || '';
-      }
-    }).catch(() => {});
-  }
+  }).catch(() => {});
 }
 
 function resetInspectState() {

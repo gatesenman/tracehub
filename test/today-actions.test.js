@@ -7,16 +7,16 @@ const path = require('node:path');
 const actions = require('../src/shared/today-actions');
 
 describe('today header information architecture', () => {
-  it('keeps close-and-record as the only primary action and moves overlapping save/sync/AI into overflow', () => {
+  it('keeps all five actions visible, with wording that separates save-only from close-and-record', () => {
     const plan = actions.planTodayHeaderActions({ hasAiKey: false });
     assert.deepEqual(plan.primary.map((i) => i.id), ['eod']);
     assert.equal(plan.primary[0].label, '关闭浏览器并记录');
-    assert.deepEqual(plan.secondary.map((i) => i.id), ['reopen']);
-    assert.deepEqual(plan.overflow.items.map((i) => i.id), ['save-only', 'repair', 'curate']);
-    assert.equal(plan.overflow.items[0].label, '只保存已打开的页签，不关闭');
-    assert.match(plan.overflow.items[2].label, /本地规则/);
+    assert.deepEqual(plan.secondary.map((i) => i.id), ['reopen', 'save-only', 'repair', 'curate']);
+    assert.deepEqual((plan.overflow && plan.overflow.items) || [], []);
+    assert.equal(plan.secondary[1].label, '只保存已打开的页签，不关闭');
+    assert.match(plan.secondary[3].label, /本地规则/);
     const withKey = actions.planTodayHeaderActions({ hasAiKey: true });
-    assert.equal(withKey.overflow.items[2].label, 'AI 整理今日历史');
+    assert.equal(withKey.secondary[3].label, 'AI 整理今日历史');
   });
 
   it('wires the renderer to the planned header and save-only flow', () => {
@@ -29,6 +29,7 @@ describe('today header information architecture', () => {
     assert.match(js, /saveOnly/);
     assert.match(js, /assembleSessionConfirmView/);
     assert.doesNotMatch(js, /headerActions\.appendChild\(saveLive\)/);
+    assert.doesNotMatch(js, /el\('details', 'header-more'\)/);
   });
 });
 
