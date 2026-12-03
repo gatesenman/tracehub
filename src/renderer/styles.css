@@ -1203,3 +1203,47 @@ button.danger, .primary.danger { background: #b42318; color: #fff; }
 .snap-more { margin-top: 12px; }
 .snap-more summary { cursor: pointer; color: var(--muted); font-size: 13px; user-select: none; }
 .snap-more[open] summary { margin-bottom: 8px; }
+
+/* ---- open tabs confirmation tree (browser → window → tab) ---- */
+.eod-card { max-width: min(52rem, 92vw); }
+#eodPreview.session-file-preview { max-height: none; overflow: visible; }
+.open-tabs-tree {
+  margin: 8px 0 0;
+  max-height: min(60vh, 720px);
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding-right: 4px;
+}
+.open-tabs-tree .tree-browser { margin: 0 0 14px; }
+.open-tabs-tree .tree-browser-label {
+  font-weight: 600;
+  font-size: 14px;
+  margin: 0 0 6px;
+  color: var(--text);
+}
+.open-tabs-tree .tree-window {
+  margin: 0 0 8px 1.1em;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 6px 8px 4px;
+  background: var(--card, transparent);
+}
+.open-tabs-tree .tree-window > summary {
+  cursor: pointer;
+  font-weight: 600;
+  font-size: 13px;
+  color: var(--text);
+  user-select: none;
+}
+.open-tabs-tree .tree-window > summary::-webkit-details-marker { display: none; }
+.open-tabs-tree .tree-window > summary::before { content: '▾ '; color: var(--muted); }
+.open-tabs-tree .tree-window:not([open]) > summary::before { content: '▸ '; }
+.open-tabs-tree .tree-tab {
+  margin-left: 1.2em;
+  padding: 5px 0;
+  border-bottom: 1px solid var(--border);
+}
+.open-tabs-tree .tree-tab:last-child { border-bottom: 0; }
+.open-tabs-tree .tree-tab .leaf { font-size: 13px; color: var(--text); line-height: 1.4; }
+.open-tabs-tree .tree-tab .muted { font-size: 12px; word-break: break-all; }
+.open-tabs-tree .tree-empty { margin-left: 1.1em; color: var(--muted); font-size: 13px; }

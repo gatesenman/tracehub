@@ -3146,6 +3146,61 @@ async function startGuidedExtensionInstall(browserId) {
   toast(r.message || '扩展目录已准备好。这还不是自动装好，需要你在浏览器里确认一次。');
 }
 
+function openTabsTreeApi() {
+  return window.TraceHubOpenTabsTree || null;
+}
+
+function renderOpenTabsTree(container, input, opts) {
+  const api = openTabsTreeApi();
+  const options = opts || {};
+  const collapsed = options.collapsedWindows || new Set();
+  const plan = api
+    ? api.planOpenTabsTree(input, { collapsedWindows: collapsed })
+    : { browsers: [], tabCount: 0, windowCount: 0, browserCount: 0 };
+  let host = container.querySelector(':scope > .open-tabs-tree');
+  if (!host) {
+    host = el('div', 'open-tabs-tree');
+    container.appendChild(host);
+  }
+  host.innerHTML = '';
+  if (!plan.browsers.length) {
+    host.appendChild(el('p', 'tree-empty', '没有可展示的已打开页签。'));
+    return plan;
+  }
+  host.appendChild(el('p', 'snap-inspect-meta', `共 ${plan.tabCount} 个页签，${plan.windowCount} 个窗口，${plan.browserCount} 个浏览器`));
+  for (const browser of plan.browsers) {
+    const b = el('div', 'tree-browser');
+    b.appendChild(el('div', 'tree-browser-label', `${browser.label}（${browser.tabCount}）`));
+    if (!browser.windows.length) {
+      b.appendChild(el('p', 'tree-empty muted', '这个浏览器没有可读取的窗口。'));
+    }
+    for (const win of browser.windows) {
+      const box = document.createElement('details');
+      box.className = 'tree-window';
+      if (!win.collapsed) box.open = true;
+      const sum = document.createElement('summary');
+      sum.textContent = `${win.label}（${win.total}）`;
+      box.appendChild(sum);
+      box.addEventListener('toggle', () => {
+        if (!options.onToggle) return;
+        options.onToggle(win.key, !box.open);
+      });
+      for (const tab of win.tabs || []) {
+        const row = el('div', 'tree-tab');
+        const title = el('div', 'title');
+        if (tab.pinned) title.appendChild(el('span', 'pill pin', '固定'));
+        title.appendChild(el('div', 'leaf', tab.label));
+        if (tab.url && tab.label !== tab.url) title.appendChild(el('div', 'muted', tab.url));
+        row.appendChild(title);
+        box.appendChild(row);
+      }
+      b.appendChild(box);
+    }
+    host.appendChild(b);
+  }
+  return plan;
+}
+
 function renderPagedWindows(container, windows, opts) {
   const api = inspectApi();
   const snapshot = { windows: windows || [] };
@@ -3462,73 +3517,73 @@ async function eodStartSessionFile() {
     setEodPrimary('去安装扩展', async () => { hideEodModal(); await startGuidedExtensionInstall('chrome'); });
     return;
   }
-  const select = el('select', 'session-file-select');
-  for (const p of profiles) {
-    const opt = document.createElement('option');
-    opt.value = p.key;
-    opt.textContent = `${p.browserName} · ${p.profile}` + (p.hasSessionFiles ? '' : '（未发现会话文件）');
-    if (!p.hasSessionFiles) opt.disabled = true;
-    if (preferred && p.key === preferred.key) opt.selected = true;
-    select.appendChild(opt);
-  }
-  previewBox.appendChild(select);
   const view = el('div');
   previewBox.appendChild(view);
-  let lastPreview = null;
-  const expanded = new Set();
-  const pages = new Map();
+  let lastPreviews = [];
+  const collapsedWindows = new Set();
   async function runPreview() {
-    lastPreview = null;
+    lastPreviews = [];
     view.innerHTML = '';
-    const r = await hub.sessionFilePreview(select.value);
-    if (!r.ok) {
-      view.appendChild(el('p', 'warn', r.error || '预览失败'));
-      if (r.honesty) view.appendChild(el('p', 'muted', r.honesty));
+    const usable = profiles.filter((p) => p && p.hasSessionFiles);
+    const rows = [];
+    for (const p of usable) {
+      const r = await hub.sessionFilePreview(p.key);
+      rows.push({ profile: p, result: r });
+    }
+    const okRows = [];
+    for (const row of rows) {
+      const r = row.result;
+      if (!r || !r.ok) {
+        view.appendChild(el('p', 'warn', (row.profile.browserName || '') + ' · ' + (row.profile.profile || '') + '：' + ((r && r.error) || '预览失败')));
+        if (r && r.honesty) view.appendChild(el('p', 'muted', r.honesty));
+        continue;
+      }
+      r.key = row.profile.key;
+      okRows.push(r);
+    }
+    lastPreviews = okRows;
+    eodState.preview = okRows[0] || null;
+    for (const r of okRows) {
+      if (r.honesty) view.appendChild(el('p', (r.stale || r.locked) ? 'warn' : 'muted', r.honesty));
+    }
+    if (!okRows.length) {
       setEodPrimary('重新预览', runPreview);
       return;
     }
-    lastPreview = r;
-    eodState.preview = r;
-    if (r.honesty) view.appendChild(el('p', (r.stale || r.locked) ? 'warn' : 'muted', r.honesty));
-    renderPagedWindows(view, r.windows || [], {
-      expanded,
-      pages,
-      onToggle: (i) => { if (expanded.has(i)) expanded.delete(i); else expanded.add(i); renderPagedWindows(view, r.windows || [], { expanded, pages, onToggle(j){ this.onToggle(j); }, onPage(j, p){ this.onPage(j, p); } }); },
-      onPage: (i, p) => { pages.set(i, p); expanded.add(i); runPreviewRender(); },
+    renderOpenTabsTree(view, okRows, {
+      collapsedWindows,
+      onToggle: (key, collapsed) => {
+        if (collapsed) collapsedWindows.add(key);
+        else collapsedWindows.delete(key);
+      },
     });
     setEodPrimary('确认保存这份会话快照', async () => {
-      if (!lastPreview || !lastPreview.previewId) { toast('请先预览'); return; }
-      const ok = await askConfirm((lastPreview.honesty || '') + ' 确认把这次预览到的页签保存为本地快照？不会关闭浏览器。这可能不是此刻页签条。', '确认保存');
+      if (!lastPreviews.length) { toast('请先预览'); return; }
+      const notes = lastPreviews.map((p) => p.honesty).filter(Boolean).join(' ');
+      const ok = await askConfirm((notes ? notes + ' ' : '') + '确认把这次预览到的页签保存为本地快照？不会关闭浏览器。这可能不是此刻页签条。', '确认保存');
       if (!ok) return;
-      const saved = await hub.sessionFileSave({ previewId: lastPreview.previewId, confirmed: true });
-      if (!saved.ok) {
-        toast(saved.error || '保存失败，已中止关闭。浏览器里的页签都还开着。');
-        return;
+      const savedList = [];
+      for (const preview of lastPreviews) {
+        const saved = await hub.sessionFileSave({ previewId: preview.previewId, confirmed: true });
+        if (!saved.ok) {
+          toast(saved.error || '保存失败，已中止关闭。浏览器里的页签都还开着。');
+          return;
+        }
+        savedList.push(saved);
       }
-      const snap = saved.snapshot || {};
+      const snap = (savedList[savedList.length - 1] && savedList[savedList.length - 1].snapshot) || {};
+      const tabCount = savedList.reduce((n, s) => n + ((s.snapshot && s.snapshot.tabCount) || 0), 0);
       await eodAfterPersist({
         ok: true,
         persisted: true,
         source: 'session-file',
         snapshotId: snap.id,
-        tabCount: snap.tabCount,
+        tabCount,
         extensionId: '',
-        message: saved.message,
+        message: '已保存 ' + tabCount + ' 个页签（来自会话文件）。',
       });
     });
   }
-  function runPreviewRender() {
-    if (!lastPreview) return;
-    const honesty = view.querySelector('p');
-    renderPagedWindows(view, lastPreview.windows || [], {
-      expanded,
-      pages,
-      onToggle: (i) => { if (expanded.has(i)) expanded.delete(i); else expanded.add(i); runPreviewRender(); },
-      onPage: (i, p) => { pages.set(i, p); expanded.add(i); runPreviewRender(); },
-    });
-    if (honesty && honesty.parentNode !== view) view.insertBefore(honesty, view.firstChild);
-  }
-  select.onchange = () => runPreview().catch((e) => toast(e.message || String(e)));
   await runPreview();
 }
 
@@ -3703,21 +3758,8 @@ async function showSessionFileCapture() {
     lastPreview = r;
     const tone = (ui && ui.previewHonestyTone) ? ui.previewHonestyTone(r.origin, r) : ((r.stale || r.locked) ? 'warn' : 'muted');
     if (r.honesty) previewBox.appendChild(el('p', tone, r.honesty));
-    previewBox.appendChild(el('p', null, `${r.browserName || ''} ${r.profile || ''} · ${r.windowCount} 个窗口 · ${r.tabCount} 个 http(s) 页签` + (r.origin && r.origin.sourceFileBase ? ` · 来源文件 ${r.origin.sourceFileBase}` : '') + (r.origin && r.origin.sourceMtime ? ` · 文件时间 ${new Date(r.origin.sourceMtime).toLocaleString('zh-CN')}` : '') + (r.locked ? ' · 已锁定并回退' : '') + (r.stale ? ' · 旧档' : '')));
-    for (const w of r.windows || []) {
-      const sec = el('div', 'snap-group');
-      sec.appendChild(el('h4', null, `窗口 ${Number(w.windowIndex) + 1}（${(w.tabs || []).length}）`));
-      for (const tab of w.tabs || []) {
-        const row = el('div', 'snap-tab');
-        const title = el('div', 'title');
-        if (tab.pinned) title.appendChild(el('span', 'pill pin', '固定（仅记录，重开时不能自动固定）'));
-        title.appendChild(el('div', null, tab.title || tab.url));
-        title.appendChild(el('div', 'muted', tab.url));
-        row.appendChild(title);
-        sec.appendChild(row);
-      }
-      previewBox.appendChild(sec);
-    }
+    previewBox.appendChild(el('p', 'muted', `${r.browserName || ''} ${r.profile || ''} · ${r.windowCount} 个窗口 · ${r.tabCount} 个 http(s) 页签` + (r.origin && r.origin.sourceFileBase ? ` · 来源文件 ${r.origin.sourceFileBase}` : '') + (r.origin && r.origin.sourceMtime ? ` · 文件时间 ${new Date(r.origin.sourceMtime).toLocaleString('zh-CN')}` : '') + (r.locked ? ' · 已锁定并回退' : '') + (r.stale ? ' · 旧档' : '')));
+    renderOpenTabsTree(previewBox, r, { collapsedWindows: new Set() });
     saveBtn.disabled = false;
   }
   scanBtn.onclick = () => loadProfiles().catch((e) => { status.textContent = e.message || String(e); });
