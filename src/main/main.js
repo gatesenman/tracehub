@@ -562,8 +562,16 @@ function registerIpc() {
         !NOISE_URL_RE.some((re) => re.test(it.url))
     );
     const folders = store.listBookmarkFolders().folders.map((f) => f.name);
-    const items = await ai.aiCurateDay(config.get().ai, candidates, folders);
-    return { candidates: candidates.length, items };
+    const curated = await ai.aiCurateDay(config.get().ai, candidates, folders);
+    const items = Array.isArray(curated) ? curated : (curated && curated.items) || [];
+    return {
+      candidates: candidates.length,
+      items,
+      usedAi: !!(curated && curated.usedAi),
+      fallbackLocal: !!(curated && curated.fallbackLocal) || (curated && curated.usedAi === false),
+      reason: (curated && curated.reason) || '',
+      error: (curated && curated.error) || '',
+    };
   });
   ipcMain.handle('bookmarks:curate-apply', async (_e, picks) => {
     let added = 0;

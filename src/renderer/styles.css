@@ -1247,3 +1247,35 @@ button.danger, .primary.danger { background: #b42318; color: #fff; }
 .open-tabs-tree .tree-tab .leaf { font-size: 13px; color: var(--text); line-height: 1.4; }
 .open-tabs-tree .tree-tab .muted { font-size: 12px; word-break: break-all; }
 .open-tabs-tree .tree-empty { margin-left: 1.1em; color: var(--muted); font-size: 13px; }
+
+.content-header .header-more { position: relative; }
+.content-header .header-more > summary { list-style: none; cursor: pointer; }
+.content-header .header-more > summary::-webkit-details-marker { display: none; }
+.content-header .header-more-menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  min-width: 240px;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px;
+  background: var(--card, #1c1c1f);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+}
+.content-header .header-more-menu button {
+  width: 100%;
+  text-align: left;
+  font-size: 12.5px;
+  padding: 7px 10px;
+  margin: 0;
+}
+.day-sync-banner { margin: 0 0 12px; padding: 8px 12px; border-radius: 8px; background: var(--soft-grad, rgba(255,255,255,0.04)); }
+.eod-details, .eod-archive { margin: 10px 0 0; }
+.eod-details > summary, .eod-archive > summary { cursor: pointer; color: var(--muted); font-size: 12.5px; }
+.open-tabs-tree .tree-browser-warn { margin: 2px 0 8px; font-size: 12.5px; }
+.session-list { max-height: 360px; }
+.session-list .session-item .muted { font-size: 12px; word-break: break-all; }

@@ -107,13 +107,16 @@ describe('open tabs confirmation tree', () => {
     assert.match(html, /open-tabs-tree\.js/);
     assert.match(css, /\.open-tabs-tree/);
     assert.match(js, /function renderOpenTabsTree/);
-    assert.match(js, /renderOpenTabsTree\(view, okRows/);
-    assert.match(js, /renderOpenTabsTree\(previewBox, r/);
+    assert.match(js, /renderOpenTabsTree\(view, currentForTree/);
+    assert.match(js, /renderOpenTabsTree\(previewBox,/);
     const eodStart = js.indexOf('async function eodStartSessionFile');
     const eodEnd = js.indexOf('async function startEndOfDayFlow');
     const eod = js.slice(eodStart, eodEnd);
     assert.match(eod, /renderOpenTabsTree/);
+    assert.match(eod, /assembleSessionConfirmView/);
+    assert.match(eod, /此刻正在打开/);
     assert.doesNotMatch(eod, /renderPagedWindows/);
     assert.doesNotMatch(eod, /×/);
+    assert.doesNotMatch(eod, /if \(r\.honesty\) view\.appendChild/);
   });
 });

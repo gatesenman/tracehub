@@ -2,9 +2,11 @@
 
 /**
  * Choose and copy Chromium session files (injectable FS).
- * Never reads History. On exclusive lock, fall back to an older unlocked
- * file and mark the result stale. An unreadable/empty current file is a
- * failure, not a successful empty tab list.
+ * Never reads History. Each profile uses only the current Session Service
+ * file. A locked current file is previewed when possible; fallback is
+ * allowed only within the same short rotation window, never to months-old
+ * archives. An unreadable/empty current file is a failure, not a successful
+ * empty tab list.
  */
 
 const path = require('path');
@@ -12,6 +14,7 @@ const fs = require('fs');
 const os = require('os');
 const crypto = require('crypto');
 const { parseSession, SnssError } = require('./snss');
+const freshness = require('./session-freshness');
 
 const RETRY_DELAYS = [50, 150, 400];
 const LOCK_TTL_MS = 5 * 60 * 1000;
@@ -219,11 +222,14 @@ function sessionFileRole(f) {
 }
 
 /**
- * Walk Session Service files newest → oldest. Official Chromium prefers the
- * newest file that contains the initial-state marker (command 255). Tabs_*
- * files are ignored. Tab count is not a tie-breaker (an older file with more
- * pages must not beat a newer readable Session file). If the newest file is
- * locked, fall back and mark stale.
+ * Walk current Session Service files newest → oldest. Official Chromium
+ * prefers the newest file that contains the initial-state marker (command
+ * 255). Tabs_* files are ignored. Tab count is not a tie-breaker.
+ *
+ * Fallback is allowed only when the alternate file is within
+ * SESSION_ROTATION_GRACE_MS of the newest current Session_* file (same
+ * rotation). A locked current session is not replaced by a months-old
+ * archive. Last Session is used only when no current session file exists.
  */
 function pickChromiumSession(files, readFn) {
   const res = {
@@ -243,55 +249,89 @@ function pickChromiumSession(files, readFn) {
     racy: false,
   };
   const sessionFiles = (files || []).filter((f) => sessionFileRole(f) !== 'tabs-restore');
-  const newestSession = sessionFiles[0] || null;
-  const parsedList = [];
-  for (const f of sessionFiles) {
+  const currentFiles = sessionFiles.filter((f) => sessionFileRole(f) === 'session');
+  const lastFiles = sessionFiles.filter((f) => sessionFileRole(f) === 'last-session');
+
+  function tryParse(f) {
     let buf = null;
     try { buf = readFn(f); } catch (e) { buf = null; }
-    if (!buf) {
-      if (f === newestSession) res.locked = true;
-      continue;
-    }
+    if (buf == null) return { f, parsed: null, error: null, unreadable: true };
     try {
-      const parsed = parseSession(buf);
-      parsedList.push({ f, parsed, error: null });
+      return { f, parsed: parseSession(buf), error: null, unreadable: false };
     } catch (e) {
-      parsedList.push({ f, parsed: null, error: e });
+      return { f, parsed: null, error: e, unreadable: false };
     }
   }
 
-  const usable = parsedList.filter((x) => x.parsed);
-  const withMarker = usable.filter((x) => x.parsed.hasMarker);
-  // Prefer the newest file that has the official marker; otherwise the newest
-  // readable plaintext file (legacy v1 has no marker).
-  const chosen = (withMarker[0] || usable[0]) || null;
-  if (!chosen) {
-    const firstErr = parsedList.find((x) => x.error);
-    if (firstErr) {
-      const e = firstErr.error;
-      res.error = e instanceof SnssError ? e.message : (e.message || String(e));
-    } else if (res.locked) {
-      res.error = '当前会话文件被浏览器占用，未能读到页签';
+  function applyChosen(chosen) {
+    const parsed = chosen.parsed;
+    res.windows = parsed.windows || [];
+    res.truncated = !!parsed.truncated;
+    res.ignoredTabGroupCommands = parsed.ignoredTabGroupCommands || 0;
+    res.hasMarker = !!parsed.hasMarker;
+    res.legacyVersion = !!parsed.legacyVersion;
+    res.parsed = true;
+    res.sourceMtime = chosen.f.mtime;
+    res.sourceFile = chosen.f.path;
+    res.lastSession = sessionFileRole(chosen.f) === 'last-session';
+  }
+
+  function pickFrom(candidates, newest) {
+    const pool = newest
+      ? candidates.filter((f) => f === newest || freshness.withinRotationGrace(newest, f))
+      : candidates.slice();
+    const parsedList = pool.map(tryParse);
+    const usable = parsedList.filter((x) => x.parsed);
+    const withMarker = usable.filter((x) => x.parsed.hasMarker);
+    return { parsedList, usable, chosen: (withMarker[0] || usable[0]) || null };
+  }
+
+  if (currentFiles.length) {
+    const newest = currentFiles[0];
+    res.sourceFile = newest.path;
+    res.sourceMtime = newest.mtime;
+    const { parsedList, usable, chosen } = pickFrom(currentFiles, newest);
+    if (!chosen) {
+      const newestHit = parsedList.find((x) => x.f === newest);
+      res.locked = !!(newestHit && newestHit.unreadable) || parsedList.every((x) => x.unreadable);
+      const firstErr = parsedList.find((x) => x.error);
+      if (res.locked) {
+        res.error = '当前会话文件被浏览器占用，未能读到页签；不会把空列表当作成功。也不会回退到数天或数月前的旧 Session 文件。';
+      } else if (firstErr) {
+        const e = firstErr.error;
+        res.error = e instanceof SnssError ? e.message : (e.message || String(e));
+      } else {
+        res.error = '当前会话文件无法解析。';
+      }
+      return res;
+    }
+    applyChosen(chosen);
+    if (chosen.f !== newest) {
+      res.stale = true;
+      const newestUsable = usable.find((x) => x.f === newest);
+      if (!newestUsable) res.locked = true;
+      else if (!newestUsable.parsed.hasMarker) res.incompleteNewest = true;
     }
     return res;
   }
 
-  const parsed = chosen.parsed;
-  res.windows = parsed.windows || [];
-  res.truncated = !!parsed.truncated;
-  res.ignoredTabGroupCommands = parsed.ignoredTabGroupCommands || 0;
-  res.hasMarker = !!parsed.hasMarker;
-  res.legacyVersion = !!parsed.legacyVersion;
-  res.parsed = true;
-  res.sourceMtime = chosen.f.mtime;
-  res.sourceFile = chosen.f.path;
-  res.lastSession = sessionFileRole(chosen.f) === 'last-session';
-  const newestUsable = usable.find((x) => x.f === newestSession);
-  if (newestSession && chosen.f !== newestSession) {
-    if (newestUsable && !newestUsable.parsed.hasMarker) res.incompleteNewest = true;
-    res.stale = true;
+  if (lastFiles.length) {
+    const { parsedList, chosen } = pickFrom(lastFiles, lastFiles[0]);
+    if (!chosen) {
+      const firstErr = parsedList.find((x) => x.error);
+      res.error = firstErr && firstErr.error
+        ? (firstErr.error instanceof SnssError ? firstErr.error.message : (firstErr.error.message || String(firstErr.error)))
+        : '上次会话文件无法解析。';
+      res.sourceFile = lastFiles[0].path;
+      res.sourceMtime = lastFiles[0].mtime;
+      res.lastSession = true;
+      return res;
+    }
+    applyChosen(chosen);
+    return res;
   }
-  if (res.locked) res.stale = true;
+
+  res.error = '没有可读的 Session 文件（不会用 Tabs_* 多数取胜）。';
   return res;
 }
 
@@ -383,4 +423,12 @@ module.exports = {
   formatSourceClock,
   honestyNote,
   parseSession,
+  CURRENT_SESSION_MAX_IDLE_MS: freshness.CURRENT_SESSION_MAX_IDLE_MS,
+  SESSION_ROTATION_GRACE_MS: freshness.SESSION_ROTATION_GRACE_MS,
+  withinRotationGrace: freshness.withinRotationGrace,
+  classifySessionPreview: freshness.classifySessionPreview,
+  partitionSessionPreviews: freshness.partitionSessionPreviews,
+  shortPreviewWarning: freshness.shortPreviewWarning,
+  previewSourceDetails: freshness.previewSourceDetails,
+  assembleSessionConfirmView: freshness.assembleSessionConfirmView,
 };

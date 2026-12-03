@@ -118,6 +118,7 @@
         tabCount: windows.reduce((n, w) => n + w.total, 0),
         windows,
         honesty: group.honesty || '',
+        warning: String(group.warning || group.nodeWarning || '').trim(),
         stale: !!group.stale,
         locked: !!group.locked,
       });

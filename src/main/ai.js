@@ -421,8 +421,10 @@ async function aiBookmarkMeta(config, page, folders) {
 // items: deduped visits [{url,title,domain,summary,description}].
 // Returns [{url,title,domain,folder,tags,reason}].
 async function aiCurateDay(config, items, folders) {
-  if (!items.length) return [];
-  if (!hasKey(config)) return localCurateDay(items);
+  if (!items.length) return { items: [], usedAi: false, fallbackLocal: false, reason: 'empty' };
+  if (!hasKey(config)) {
+    return { items: localCurateDay(items, '本地规则筛选（未配置 AI 密钥）'), usedAi: false, fallbackLocal: true, reason: 'no-key' };
+  }
   const list = items.slice(0, 150).map((c, i) => ({
     i,
     t: (c.title || '').slice(0, 120),
@@ -444,12 +446,29 @@ async function aiCurateDay(config, items, folders) {
       content: JSON.stringify({ folders: (folders || []).slice(0, 80), pages: list }),
     },
   ];
-  const content = await chat(config, messages, { json: true });
+  let content;
+  try {
+    content = await chat(config, messages, { json: true });
+  } catch (e) {
+    return {
+      items: localCurateDay(items, '本地规则筛选（AI 未能完成，已回退）'),
+      usedAi: false,
+      fallbackLocal: true,
+      reason: 'ai-failed',
+      error: e && e.message ? e.message : String(e),
+    };
+  }
   let parsed;
   try {
     parsed = JSON.parse(content);
   } catch (e) {
-    return localCurateDay(items);
+    return {
+      items: localCurateDay(items, '本地规则筛选（AI 返回无法解析，已回退）'),
+      usedAi: false,
+      fallbackLocal: true,
+      reason: 'ai-failed',
+      error: 'AI 返回无法解析',
+    };
   }
   const out = [];
   const seen = new Set();
@@ -466,13 +485,14 @@ async function aiCurateDay(config, items, folders) {
       reason: r.reason || '',
     });
   }
-  return out;
+  return { items: out, usedAi: true, fallbackLocal: false, reason: 'ai' };
 }
 
 // Fallback: keep pages with a real path (not bare homepages) and file them by
 // domain rules. Marked so the UI can explain the local mode.
-function localCurateDay(items) {
+function localCurateDay(items, reasonText) {
   const out = [];
+  const reason = reasonText || '本地规则筛选（未配置 AI 密钥）';
   for (const c of items) {
     let pathname = '';
     try { pathname = new URL(c.url).pathname; } catch (e) { continue; }
@@ -484,7 +504,7 @@ function localCurateDay(items) {
       domain: c.domain,
       folder: r.category,
       tags: r.tags,
-      reason: '本地规则筛选（未配置 AI Key）',
+      reason,
     });
   }
   return out.slice(0, 100);

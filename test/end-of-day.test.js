@@ -61,6 +61,16 @@ describe('end-of-day persist then organize then confirm close', () => {
     assert.equal(stop.closed, false);
   });
 
+  it('confirm preview copy is a single short paragraph without per-file Session_ names', () => {
+    const unpaired = eod.confirmPreviewCopy(eod.planEndOfDay({ recentlySeen: false }));
+    assert.match(unpaired, /当前会话文件/);
+    assert.match(unpaired, /保存完成前不会关闭任何页签/);
+    assert.match(unpaired, /不能保护未保存的表单/);
+    assert.doesNotMatch(unpaired, /Session_/);
+    const paired = eod.confirmPreviewCopy(eod.planEndOfDay({ recentlySeen: true }));
+    assert.match(paired, /请扩展保存此刻打开的页签/);
+  });
+
   it('renderer one-click flow is wired, confirms before close, and does not default to process kill', () => {
     const js = fs.readFileSync(path.join(__dirname, '../src/renderer/renderer.js'), 'utf8');
     assert.match(js, /function startEndOfDayFlow/);

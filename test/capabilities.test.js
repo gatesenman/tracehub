@@ -116,8 +116,8 @@ describe('today session reopen is visible and honest', () => {
     assert.doesNotMatch(js, /未配对时不能读取当前页签/);
     assert.match(js, /startSessionFileAfterSnapshots/);
     assert.match(js, /maybeStartPendingSessionFileCapture/);
-    assert.match(js, /todaySaveOpenTabsTitle/);
-    assert.match(js, /todaySaveOpenTabsUnpairedHint/);
+    assert.match(js, /startSaveOpenTabsOnly/);
+    assert.match(js, /只保存已打开的页签，不关闭/);
     assert.match(css, /hour-label \.restore-btn \{[^}]*opacity:\s*1/s);
     assert.doesNotMatch(css, /hour-label:hover \.restore-btn/);
   });

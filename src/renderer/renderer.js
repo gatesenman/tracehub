@@ -192,7 +192,7 @@ function showCtxMenu(ev, item) {
   if (item.domain) {
     add('ban', `不再记录 ${item.domain}`, async () => {
       const c = await hub.domainCount(item.domain);
-      if (!(await askConfirm(`将停止记录 ${item.domain}，并删除已有的 ${c.count} 条访问记录。此操作不会自动恢复已删记录。`, '拉黑并删除'))) return;
+      if (!(await askConfirm(`将停止记录 ${item.domain}，并删除已有的 ${c.count} 条访问记录。此操作不会自动恢复已删记录。`, '拉黑并删除', true))) return;
       const r = await hub.blacklistAdd(item.domain);
       toast(`已拉黑 ${item.domain}，删除 ${r.removed} 条记录`);
       if (state.currentDay) selectDay(state.currentDay);
@@ -666,13 +666,19 @@ async function repairVisibleDay(day) {
     toast('请先在时间树或今日中选择一天');
     return;
   }
-  setStatus(`正在重新同步 ${target}…`);
+  const api = todayActions();
+  setStatus(`正在重新同步 ${target}…这可能需要一点时间`);
+  toast(`正在从浏览器历史重新同步 ${target}…`);
   try {
     const r = await hub.repairDay(target);
-    const n = (r && r.inserted) || 0;
-    const msg = r && r.skipped
-      ? (r.skipped === 'onboarding' ? '请先完成引导后再重新同步' : '当前无法重新同步这一天')
-      : `已重新同步 ${target}，新补入 ${n} 条访问`;
+    const msg = api && api.repairDayResultText
+      ? api.repairDayResultText(r, target)
+      : ((r && r.skipped)
+        ? (r.skipped === 'onboarding' ? '请先完成引导后再重新同步' : '当前无法重新同步这一天')
+        : ((r && r.inserted)
+          ? `已重新同步 ${target}，新补入 ${r.inserted} 条访问`
+          : `已重新同步 ${target}：没有发现需要补入的新访问`));
+    state.daySyncBanner = { day: target, text: msg, error: false };
     setStatus(msg);
     toast(msg);
     await loadDays();
@@ -680,6 +686,7 @@ async function repairVisibleDay(day) {
     else if (state.currentDay === target) await selectDay(target);
   } catch (e) {
     const msg = '重新同步这一天失败：' + (e && e.message ? e.message : String(e));
+    state.daySyncBanner = { day: target, text: msg, error: true };
     setStatus(msg);
     toast(msg);
   }
@@ -1221,14 +1228,14 @@ function bmToolbar() {
 }
 
 // Simple yes/no confirmation dialog.
-function askConfirm(msg, okLabel = '确定') {
+function askConfirm(msg, okLabel = '确定', danger = false) {
   return new Promise((resolve) => {
     const overlay = el('div', 'modal');
     const card = el('div', 'modal-card small');
     card.appendChild(el('h3', null, msg));
     const actions = el('div', 'modal-actions');
     const cancel = el('button', null, '取消');
-    const ok = el('button', 'primary danger', okLabel);
+    const ok = el('button', danger ? 'primary danger' : 'primary', okLabel);
     const done = (v) => { overlay.remove(); resolve(v); };
     cancel.onclick = () => done(false);
     ok.onclick = () => done(true);
@@ -1376,7 +1383,7 @@ async function duplicatesFlow() {
   const rmAll = el('button', 'danger', '删除所有重复项（每组保留第一条）');
   rmAll.onclick = async () => {
     const total = groups.reduce((n, g) => n + g.items.length - 1, 0);
-    if (!(await askConfirm(`确定删除 ${total} 条重复收藏（每组保留第一条）？`, '删除'))) return;
+    if (!(await askConfirm(`确定删除 ${total} 条重复收藏（每组保留第一条）？`, '删除', true))) return;
     let n = 0;
     for (const g of groups) for (const it of g.items.slice(1)) { await hub.removeBookmark(it.url); await hub.removeReadLater(it.url); n++; }
     overlay.remove();
@@ -1431,7 +1438,7 @@ async function deadLinksFlow() {
   const actions = el('div', 'modal-actions');
   const rmAll = el('button', 'danger', '全部删除');
   rmAll.onclick = async () => {
-    if (!(await askConfirm(`确定删除全部 ${r.dead.length} 条失效收藏？`, '删除'))) return;
+    if (!(await askConfirm(`确定删除全部 ${r.dead.length} 条失效收藏？`, '删除', true))) return;
     for (const d of r.dead) { await hub.removeBookmark(d.url); await hub.removeReadLater(d.url); }
     overlay.remove();
     toast(`已删除 ${r.dead.length} 条失效收藏`);
@@ -1481,21 +1488,33 @@ async function relatedModal(m) {
 let curateItems = [];
 
 async function curateTodayFlow() {
-  toast('AI 正在分析今天的浏览记录…');
+  const api = todayActions();
+  let hasAiKey = false;
+  try {
+    const cfg = await hub.getConfig();
+    hasAiKey = !!(cfg && cfg.ai && cfg.ai.hasKey);
+  } catch (e) { hasAiKey = false; }
+  const gate = api && api.curateGateCopy ? api.curateGateCopy(hasAiKey) : null;
+  if (gate && gate.needsConfirm) {
+    const ok = await askConfirm((gate.title ? gate.title + '\n' : '') + gate.body, gate.confirmLabel);
+    if (!ok) return;
+  }
+  toast(hasAiKey ? '正在把今日标题和网址发给已配置的 AI…' : '正在用本地域名规则整理今日历史…');
   let r;
   try {
     r = await hub.curateDay(todayKey());
   } catch (e) {
-    toast(`整理失败：${String(e.message || e).replace(/^.*Error:\s*/, '')}`);
+    toast(`整理失败：${String(e.message || e).replace(/^.*Error:\s*/, '')}。未能完成时不会假装已整理。`);
     return;
   }
   curateItems = r.items || [];
+  const banner = api && api.curateResultBanner ? api.curateResultBanner(r) : '';
   if (!curateItems.length) {
-    toast('今天没有可收藏的新页面（已收藏或均为噪音记录）');
+    toast(banner || '今天没有可收藏的新页面（已收藏或均为噪音记录）');
     return;
   }
   document.getElementById('curateInfo').textContent =
-    `从今天 ${r.candidates} 个网页中挑出 ${curateItems.length} 条建议`;
+    (banner ? banner + ' ' : '') + `从今天 ${r.candidates} 个网页中挑出 ${curateItems.length} 条建议`;
   const list = document.getElementById('curateList');
   list.innerHTML = '';
   const byFolder = new Map();
@@ -1764,7 +1783,7 @@ async function showSaved() {
     tools.appendChild(mkRead);
     const del = el('button', 'mini-btn danger', '删除');
     del.onclick = withSel(async (urls) => {
-      if (!(await askConfirm(`确定删除选中的 ${urls.length} 条收藏？`, '删除'))) return;
+      if (!(await askConfirm(`确定删除选中的 ${urls.length} 条收藏？`, '删除', true))) return;
       for (const u of urls) { await hub.removeBookmark(u); await hub.removeReadLater(u); }
       toast(`已删除 ${urls.length} 条收藏`);
       state.bmSelected = new Set();
@@ -2079,49 +2098,7 @@ async function showToday() {
   header.appendChild(withIcon(el('span'), 'sun', ` 今日 ${day}`));
   if (state.browserFilter) header.appendChild(el('span', 'sub', '（已按浏览器筛选）'));
   const headerActions = el('div', 'header-actions');
-  const reopenToday = el('button', 'restore-btn', '重开今日访问过的页面');
-  reopenToday.title = '根据今日浏览历史，用系统默认浏览器打开网址。不是恢复当前已打开的页签。';
-  reopenToday.onclick = () => openSessionModal(day, null);
-  const saveLive = el('button', 'restore-btn', '保存已打开的页签');
-  const sessionUi = sessionFileUi();
-  saveLive.title = sessionUi && sessionUi.todaySaveOpenTabsTitle
-    ? sessionUi.todaySaveOpenTabsTitle()
-    : '已配对扩展时，保存此刻真实已打开的页签。未配对时改为从会话文件读取已写盘的页签，先预览再确认保存。';
-  saveLive.onclick = async () => {
-    let paired = false;
-    try {
-      const st = await hub.bridgeStatus();
-      const cap = window.TraceHubCapabilities;
-      const d = cap ? cap.describeBridge(st) : st;
-      paired = !!(d && d.recentlySeen);
-    } catch (e) { paired = false; }
-    if (paired) {
-      switchTab('snapshots');
-      return;
-    }
-    const hint = sessionUi && sessionUi.todaySaveOpenTabsUnpairedHint
-      ? sessionUi.todaySaveOpenTabsUnpairedHint()
-      : '未配对扩展。改为从会话文件读取已写盘的页签，请先预览再确认保存。';
-    toast(hint);
-    state.startSessionFileAfterSnapshots = true;
-    switchTab('snapshots');
-  };
-  const curBtnTop = el('button', 'restore-btn ai', 'AI 整理今日历史');
-  curBtnTop.onclick = () => curateTodayFlow();
-  const repairToday = el('button', 'restore-btn', '重新同步这一天');
-  repairToday.title = '从各浏览器现存历史把今天缺失或异常的访问补进软件。其他日期不受影响，已有记录不会被删掉。';
-  repairToday.onclick = () => repairVisibleDay(day);
-  const eodApiNow = (typeof eodApi === 'function') ? eodApi() : null;
-  const eodBtn = el('button', 'restore-btn primary', (eodApiNow && eodApiNow.actionButtonLabel) ? eodApiNow.actionButtonLabel() : '关闭浏览器并记录');
-  eodBtn.title = (eodApiNow && eodApiNow.actionButtonTitle)
-    ? eodApiNow.actionButtonTitle()
-    : '关闭浏览器并记录：先保存打开的页签，再整理今天的浏览记录，确认后才考虑关闭。不能保护未保存的表单。不会结束整个浏览器进程。';
-  eodBtn.onclick = () => startEndOfDayFlow();
-  headerActions.appendChild(eodBtn);
-  headerActions.appendChild(reopenToday);
-  headerActions.appendChild(saveLive);
-  headerActions.appendChild(repairToday);
-  headerActions.appendChild(curBtnTop);
+  renderTodayHeaderActions(headerActions, day);
   header.appendChild(headerActions);
   document.getElementById('summaryBox').classList.add('hidden');
   const yKey = dayKeyLocal(new Date(Date.now() - 86400000));
@@ -2138,6 +2115,9 @@ async function showToday() {
   renderStats(stats);
   const body = document.getElementById('contentBody');
   body.innerHTML = '';
+  if (state.daySyncBanner && state.daySyncBanner.day === day) {
+    body.appendChild(el('p', state.daySyncBanner.error ? 'warn day-sync-banner' : 'muted day-sync-banner', state.daySyncBanner.text));
+  }
 
   // 今日速览：核心数字 + 与昨天环比 + 最活跃时段 + 最常访问站点
   body.appendChild(buildTodayOverview(stats, yStats, tl));
@@ -2469,6 +2449,7 @@ function maybeBlackholeToast(over, minutes) {
 // ------------------------- session restore ---------------------------------
 let sessionUrls = [];
 let sessionOpenOffset = 0;
+let sessionReopenPlan = null;
 
 async function openHistoryUrlBatch(urls, offset, confirmFirst) {
   const list = urls || [];
@@ -2515,18 +2496,38 @@ async function openSessionModal(day, hour) {
 
 async function openSessionRange(fromMs, toMs, label) {
   const pages = await hub.sessionPreview(fromMs, toMs, state.browserFilter || null);
-  sessionUrls = pages.map((p) => p.url).filter((u) => /^https?:/i.test(u));
+  const api = todayActions();
+  const visitCount = (state.lastTimeline && state.lastTimeline.tl && (label || '').indexOf('全天') >= 0)
+    ? state.lastTimeline.tl.total
+    : null;
+  const plan = api && api.planHistoryReopenPreview
+    ? api.planHistoryReopenPreview(pages, { label, visitCount, offset: 0 })
+    : null;
+  sessionUrls = plan ? plan.pages.map((p) => p.url) : pages.map((p) => p.url).filter((u) => /^https?:/i.test(u));
   sessionOpenOffset = 0;
+  sessionReopenPlan = plan;
   const disc = (window.TraceHubCapabilities && window.TraceHubCapabilities.historySessionDisclaimer())
     || '这是根据浏览历史打开网址，不是恢复当前已打开的页签。';
-  const remainNote = sessionUrls.length > 30 ? '超出 30 个的可在本批之后继续打开。' : '';
-  document.getElementById('sessionInfo').textContent =
-    `${label} 共 ${sessionUrls.length} 个不重复历史网址（本批最多打开 30 个）。` + remainNote + disc;
+  const info = document.getElementById('sessionInfo');
+  info.textContent = plan ? plan.intro : (`${label} 共 ${sessionUrls.length} 个不重复历史网址。` + disc);
+  const title = document.querySelector('#sessionModal h3');
+  if (title) title.textContent = '预览并重开今日访问过的页面';
   const list = document.getElementById('sessionList');
   list.innerHTML = '';
-  for (const p of pages.slice(0, 50)) {
-    if (!/^https?:/i.test(p.url)) continue;
-    list.appendChild(el('div', 'session-item', p.title || p.url));
+  const shown = plan ? plan.pages : pages;
+  for (const p of shown) {
+    const url = p.url || p;
+    if (!/^https?:/i.test(url)) continue;
+    const row = el('div', 'session-item');
+    row.appendChild(el('div', 'title', p.title || url));
+    if (p.title && p.title !== url) row.appendChild(el('div', 'muted', url));
+    list.appendChild(row);
+  }
+  const openBtn = document.getElementById('sessOpen');
+  if (openBtn) {
+    openBtn.textContent = plan ? plan.confirmLabel : '打开本批';
+    openBtn.disabled = !sessionUrls.length;
+    openBtn.classList.remove('danger');
   }
   document.getElementById('sessionModal').classList.remove('hidden');
 }
@@ -3022,7 +3023,7 @@ async function saveSettings() {
   if (added.length) {
     let total = 0;
     for (const d of added) total += (await hub.domainCount(d)).count || 0;
-    if (!(await askConfirm(`黑名单新增 ${added.length} 个域名，将删除已有的 ${total} 条访问记录，且不会自动恢复。是否继续？`, '删除并保存'))) return;
+    if (!(await askConfirm(`黑名单新增 ${added.length} 个域名，将删除已有的 ${total} 条访问记录，且不会自动恢复。是否继续？`, '删除并保存', true))) return;
   }
   const saved = await hub.updateConfig(patch);
   for (const d of added) await hub.blacklistAdd(d);
@@ -3126,6 +3127,72 @@ let snapState = { list: [], current: null, restorePlan: null, closeId: null, ins
 
 function inspectApi() { return window.TraceHubSnapshotInspect; }
 function eodApi() { return window.TraceHubEndOfDay; }
+function todayActions() { return window.TraceHubTodayActions || null; }
+function sessionFreshness() { return window.TraceHubSessionFreshness || null; }
+
+function renderTodayHeaderActions(headerActions, day) {
+  const api = todayActions();
+  let hasAiKey = false;
+  const plan = api && api.planTodayHeaderActions
+    ? api.planTodayHeaderActions({ hasAiKey })
+    : {
+      primary: [{ id: 'eod', label: '关闭浏览器并记录', kind: 'primary', title: '' }],
+      secondary: [{ id: 'reopen', label: '重开今日访问过的页面', kind: 'secondary', title: '' }],
+      overflow: { label: '更多', items: [
+        { id: 'save-only', label: '只保存已打开的页签，不关闭', title: '' },
+        { id: 'repair', label: '重新同步这一天', title: '' },
+        { id: 'curate', label: '整理今日历史（本地规则）', title: '' },
+      ] },
+    };
+  const run = (id) => {
+    if (id === 'eod') return startEndOfDayFlow();
+    if (id === 'reopen') return openSessionModal(day, null);
+    if (id === 'save-only') return startSaveOpenTabsOnly();
+    if (id === 'repair') return repairVisibleDay(day);
+    if (id === 'curate') return curateTodayFlow();
+  };
+  const addBtn = (item, cls) => {
+    const btn = el('button', cls, item.label);
+    if (item.title) btn.title = item.title;
+    btn.onclick = () => Promise.resolve(run(item.id)).catch((e) => toast(e.message || String(e)));
+    headerActions.appendChild(btn);
+    return btn;
+  };
+  for (const item of plan.primary || []) addBtn(item, 'restore-btn primary');
+  for (const item of plan.secondary || []) addBtn(item, 'restore-btn');
+  const overflow = plan.overflow;
+  if (overflow && overflow.items && overflow.items.length) {
+    const details = el('details', 'header-more');
+    const sum = document.createElement('summary');
+    sum.className = 'restore-btn';
+    sum.textContent = overflow.label || '更多';
+    details.appendChild(sum);
+    const menu = el('div', 'header-more-menu');
+    for (const item of overflow.items) {
+      const btn = el('button', item.id === 'curate' ? 'text-btn' : '', item.label);
+      if (item.title) btn.title = item.title;
+      btn.onclick = () => {
+        details.open = false;
+        Promise.resolve(run(item.id)).catch((e) => toast(e.message || String(e)));
+      };
+      menu.appendChild(btn);
+    }
+    details.appendChild(menu);
+    headerActions.appendChild(details);
+    // 异步补上是否已配置 AI，避免五个主按钮挤成一排后再改布局。
+    hub.getConfig().then((cfg) => {
+      const hasKey = !!(cfg && cfg.ai && cfg.ai.hasKey);
+      if (!hasKey || !api) return;
+      const next = api.planTodayHeaderActions({ hasAiKey: true });
+      const curate = (next.overflow.items || []).find((it) => it.id === 'curate');
+      const btn = menu.querySelector('button:last-child');
+      if (curate && btn) {
+        btn.textContent = curate.label;
+        btn.title = curate.title || '';
+      }
+    }).catch(() => {});
+  }
+}
 
 function resetInspectState() {
   snapState.inspect = { query: '', windowIndex: '', group: '', domain: '', expanded: new Set(), pages: new Map() };
@@ -3171,6 +3238,7 @@ function renderOpenTabsTree(container, input, opts) {
   for (const browser of plan.browsers) {
     const b = el('div', 'tree-browser');
     b.appendChild(el('div', 'tree-browser-label', `${browser.label}（${browser.tabCount}）`));
+    if (browser.warning) b.appendChild(el('p', 'muted tree-browser-warn', browser.warning));
     if (!browser.windows.length) {
       b.appendChild(el('p', 'tree-empty muted', '这个浏览器没有可读取的窗口。'));
     }
@@ -3436,6 +3504,19 @@ async function eodAfterPersist(persist) {
   eodState.persist = persist;
   renderOrganizeOverview(organize);
   try { await loadDays(); } catch (e) { /* 列表刷新失败不影响已保存的快照 */ }
+  if (eodState.saveOnly) {
+    const closeBox = document.getElementById('eodCloseBox');
+    const warn = document.getElementById('eodCloseWarn');
+    const ackRow = document.getElementById('eodAckRow');
+    const alts = document.getElementById('eodAlternatives');
+    if (closeBox) closeBox.classList.remove('hidden');
+    if (warn) warn.textContent = '已保存到本机，不会关闭任何页签。';
+    if (ackRow) ackRow.classList.add('hidden');
+    if (alts) alts.classList.add('hidden');
+    if (persist.snapshotId) setEodPrimary('查看这份快照', async () => { hideEodModal(); await showSnapshots(persist.snapshotId); }, false);
+    else setEodPrimary('完成', async () => hideEodModal(), false);
+    return;
+  }
   const gate = eod.persistAllowsClose(persist);
   const closeBox = document.getElementById('eodCloseBox');
   const warn = document.getElementById('eodCloseWarn');
@@ -3497,13 +3578,48 @@ async function eodPersistViaExtension() {
   });
 }
 
+async function startSaveOpenTabsOnly() {
+  const eod = eodApi();
+  const api = todayActions();
+  const modal = document.getElementById('eodModal');
+  if (!eod || !modal) { toast('无法打开保存页签'); return; }
+  let desc = { listening: false, recentlySeen: false };
+  try {
+    const st = await hub.bridgeStatus();
+    const cap = window.TraceHubCapabilities;
+    desc = cap ? cap.describeBridge(st) : st;
+  } catch (e) { desc = { listening: false, recentlySeen: false }; }
+  const plan = eod.planEndOfDay(desc);
+  eodState = { phase: 'intro', plan, persist: null, organize: null, preview: null, saveOnly: true };
+  const heading = modal.querySelector('h3');
+  if (heading) heading.textContent = (api && api.saveOnlyButtonLabel) ? api.saveOnlyButtonLabel() : '只保存已打开的页签，不关闭';
+  document.getElementById('eodIntro').textContent = (api && api.saveOnlyIntro) ? api.saveOnlyIntro(plan) : '只会保存，不会关闭任何页签。';
+  document.getElementById('eodStatus').textContent = '';
+  document.getElementById('eodPreview').classList.add('hidden');
+  document.getElementById('eodPreview').innerHTML = '';
+  document.getElementById('eodOrganize').classList.add('hidden');
+  document.getElementById('eodOrganize').innerHTML = '';
+  document.getElementById('eodCloseBox').classList.add('hidden');
+  document.getElementById('eodCancel').onclick = () => hideEodModal();
+  if (plan.persistVia === 'extension') {
+    setEodPrimary('保存此刻打开的页签', eodPersistViaExtension, false);
+  } else {
+    setEodPrimary('预览并保存会话文件', eodStartSessionFile, false);
+  }
+  modal.classList.remove('hidden');
+}
+
 async function eodStartSessionFile() {
   const eod = eodApi();
   const previewBox = document.getElementById('eodPreview');
   const status = document.getElementById('eodStatus');
   previewBox.classList.remove('hidden');
   previewBox.innerHTML = '';
-  if (status) status.textContent = eodState.plan.persistHonesty;
+  const intro = document.getElementById('eodIntro');
+  if (intro && eod && eod.confirmPreviewCopy && !eodState.saveOnly) {
+    intro.textContent = eod.confirmPreviewCopy(eodState.plan);
+  }
+  if (status) status.textContent = '正在读取当前会话…';
   const listed = await hub.sessionFileListProfiles();
   if (!listed.ok) {
     previewBox.appendChild(el('p', 'warn', listed.error || '无法列出配置'));
@@ -3531,36 +3647,73 @@ async function eodStartSessionFile() {
       rows.push({ profile: p, result: r });
     }
     const okRows = [];
+    const failRows = [];
     for (const row of rows) {
-      const r = row.result;
-      if (!r || !r.ok) {
-        view.appendChild(el('p', 'warn', (row.profile.browserName || '') + ' · ' + (row.profile.profile || '') + '：' + ((r && r.error) || '预览失败')));
-        if (r && r.honesty) view.appendChild(el('p', 'muted', r.honesty));
-        continue;
-      }
+      const r = row.result || {};
+      r.browserName = r.browserName || row.profile.browserName;
+      r.profile = r.profile || row.profile.profile;
       r.key = row.profile.key;
-      okRows.push(r);
+      if (!r.ok) failRows.push(r);
+      else okRows.push(r);
     }
-    lastPreviews = okRows;
-    eodState.preview = okRows[0] || null;
-    for (const r of okRows) {
-      if (r.honesty) view.appendChild(el('p', (r.stale || r.locked) ? 'warn' : 'muted', r.honesty));
+    const fresh = sessionFreshness();
+    const assembled = fresh && fresh.assembleSessionConfirmView
+      ? fresh.assembleSessionConfirmView({ plan: eodState.plan, previews: okRows.concat(failRows), now: Date.now() })
+      : { current: okRows, archives: [], detailsLines: [], currentWarnings: [], confirmDanger: false, confirmLabel: '确认保存这份会话快照', archiveSectionLabel: '可能是旧档、很久没活动的配置' };
+    lastPreviews = assembled.current.filter((p) => p && p.ok);
+    eodState.preview = lastPreviews[0] || null;
+    if (status) status.textContent = '';
+    for (const r of assembled.current) {
+      if (r && r.ok) continue;
+      const short = (fresh && fresh.shortPreviewWarning && fresh.shortPreviewWarning(r.origin)) || '当前会话预览失败。';
+      view.appendChild(el('p', 'warn', (r.browserName || '') + (r.profile ? ' · ' + r.profile : '') + '：' + short + (r.error ? ' ' + r.error : '')));
     }
-    if (!okRows.length) {
-      setEodPrimary('重新预览', runPreview);
+    if (!okRows.length && !assembled.archives.length) {
+      setEodPrimary('重新预览', runPreview, false);
       return;
     }
-    renderOpenTabsTree(view, okRows, {
-      collapsedWindows,
-      onToggle: (key, collapsed) => {
-        if (collapsed) collapsedWindows.add(key);
-        else collapsedWindows.delete(key);
-      },
-    });
-    setEodPrimary('确认保存这份会话快照', async () => {
+    if (!lastPreviews.length && assembled.archives.length) {
+      view.appendChild(el('p', 'muted', '没有最近仍在活动的当前会话。下面这些配置可能是很久没活动的旧档，默认已折叠。'));
+    }
+    const warnApi = fresh && fresh.shortPreviewWarning;
+    const currentForTree = lastPreviews.map((p) => Object.assign({}, p, { warning: warnApi ? warnApi(p.origin) : '', honesty: '' }));
+    if (currentForTree.length) {
+      view.appendChild(el('p', 'dash-title', '此刻正在打开'));
+      renderOpenTabsTree(view, currentForTree, {
+        collapsedWindows,
+        onToggle: (key, collapsed) => {
+          if (collapsed) collapsedWindows.add(key);
+          else collapsedWindows.delete(key);
+        },
+      });
+    }
+    if (assembled.archives && assembled.archives.length) {
+      const box = document.createElement('details');
+      box.className = 'eod-archive';
+      const sum = document.createElement('summary');
+      sum.textContent = (assembled.archiveSectionLabel || '可能是旧档、很久没活动的配置') + '（' + assembled.archives.length + '）';
+      box.appendChild(sum);
+      const archiveOk = assembled.archives.filter((p) => p && p.ok).map((p) => Object.assign({}, p, { warning: (warnApi ? warnApi(p.origin) : '') || '可能是旧档，不是此刻正在打开的页签。', honesty: '' }));
+      if (archiveOk.length) renderOpenTabsTree(box, archiveOk, { collapsedWindows: new Set() });
+      else box.appendChild(el('p', 'muted', '这些配置没有可展示的当前页签，或预览失败。'));
+      view.appendChild(box);
+    }
+    if (assembled.detailsLines && assembled.detailsLines.length) {
+      const det = document.createElement('details');
+      det.className = 'eod-details';
+      const sum = document.createElement('summary');
+      sum.textContent = assembled.detailsLabel || '详情';
+      det.appendChild(sum);
+      for (const line of assembled.detailsLines) det.appendChild(el('p', 'muted', line));
+      view.appendChild(det);
+    }
+    if (!lastPreviews.length) {
+      setEodPrimary('重新预览', runPreview, false);
+      return;
+    }
+    setEodPrimary(assembled.confirmLabel || '确认保存这份会话快照', async () => {
       if (!lastPreviews.length) { toast('请先预览'); return; }
-      const notes = lastPreviews.map((p) => p.honesty).filter(Boolean).join(' ');
-      const ok = await askConfirm((notes ? notes + ' ' : '') + '确认把这次预览到的页签保存为本地快照？不会关闭浏览器。这可能不是此刻页签条。', '确认保存');
+      const ok = await askConfirm('确认把这次预览到的当前会话页签保存为本地快照？不会关闭浏览器。未配对时这可能不是此刻页签条。', '确认保存', false);
       if (!ok) return;
       const savedList = [];
       for (const preview of lastPreviews) {
@@ -3598,10 +3751,10 @@ async function startEndOfDayFlow() {
     desc = cap ? cap.describeBridge(st) : st;
   } catch (e) { desc = { listening: false, recentlySeen: false }; }
   const plan = eod.planEndOfDay(desc);
-  eodState = { phase: 'intro', plan, persist: null, organize: null, preview: null };
+  eodState = { phase: 'intro', plan, persist: null, organize: null, preview: null, saveOnly: false };
   const heading = modal.querySelector('h3');
   if (heading) heading.textContent = eod.actionButtonLabel ? eod.actionButtonLabel() : '关闭浏览器并记录';
-  document.getElementById('eodIntro').textContent = plan.persistHonesty + ' ' + plan.organizeNote + ' ' + plan.closeHonesty;
+  document.getElementById('eodIntro').textContent = (eod.confirmPreviewCopy ? eod.confirmPreviewCopy(plan) : (plan.persistHonesty + ' ' + plan.closeHonesty));
   document.getElementById('eodStatus').textContent = '';
   document.getElementById('eodPreview').classList.add('hidden');
   document.getElementById('eodPreview').innerHTML = '';
@@ -3756,17 +3909,29 @@ async function showSessionFileCapture() {
       return;
     }
     lastPreview = r;
+    const fresh = sessionFreshness();
+    const short = fresh && fresh.shortPreviewWarning ? fresh.shortPreviewWarning(r.origin) : '';
     const tone = (ui && ui.previewHonestyTone) ? ui.previewHonestyTone(r.origin, r) : ((r.stale || r.locked) ? 'warn' : 'muted');
-    if (r.honesty) previewBox.appendChild(el('p', tone, r.honesty));
-    previewBox.appendChild(el('p', 'muted', `${r.browserName || ''} ${r.profile || ''} · ${r.windowCount} 个窗口 · ${r.tabCount} 个 http(s) 页签` + (r.origin && r.origin.sourceFileBase ? ` · 来源文件 ${r.origin.sourceFileBase}` : '') + (r.origin && r.origin.sourceMtime ? ` · 文件时间 ${new Date(r.origin.sourceMtime).toLocaleString('zh-CN')}` : '') + (r.locked ? ' · 已锁定并回退' : '') + (r.stale ? ' · 旧档' : '')));
-    renderOpenTabsTree(previewBox, r, { collapsedWindows: new Set() });
+    if (short) previewBox.appendChild(el('p', tone, short));
+    previewBox.appendChild(el('p', 'muted', `${r.browserName || ''} ${r.profile || ''} · ${r.windowCount} 个窗口 · ${r.tabCount} 个 http(s) 页签`));
+    renderOpenTabsTree(previewBox, Object.assign({}, r, { warning: short, honesty: '' }), { collapsedWindows: new Set() });
+    const detailLine = fresh && fresh.previewSourceDetails ? fresh.previewSourceDetails(r) : '';
+    if (detailLine) {
+      const det = document.createElement('details');
+      det.className = 'eod-details';
+      const sum = document.createElement('summary');
+      sum.textContent = '详情';
+      det.appendChild(sum);
+      det.appendChild(el('p', 'muted', detailLine));
+      previewBox.appendChild(det);
+    }
     saveBtn.disabled = false;
   }
   scanBtn.onclick = () => loadProfiles().catch((e) => { status.textContent = e.message || String(e); });
   prevBtn.onclick = () => runPreview().catch((e) => toast(e.message || String(e)));
   saveBtn.onclick = async () => {
     if (!lastPreview || !lastPreview.previewId) { toast('请先预览'); return; }
-    const ok = await askConfirm((lastPreview.honesty || '') + ' 确认把这次预览到的页签保存为本地快照？不会关闭浏览器，也不会自动采集。', ui ? ui.saveConfirmLabel() : '确认保存');
+    const ok = await askConfirm('确认把这次预览到的页签保存为本地快照？不会关闭浏览器，也不会自动采集。这可能不是此刻页签条。', ui ? ui.saveConfirmLabel() : '确认保存', false);
     if (!ok) return;
     const r = await hub.sessionFileSave({ previewId: lastPreview.previewId, confirmed: true });
     if (!r.ok) { toast(r.error || '保存失败'); return; }
@@ -3848,7 +4013,7 @@ function snapIntro(bridgeDesc, opts) {
   bar.appendChild(primary);
   if (options.empty && ui && ui.emptyWorkspaceButton) {
     const first = el('button', null, ui.emptyWorkspaceButton());
-    first.onclick = () => startEndOfDayFlow();
+    first.onclick = () => startSaveOpenTabsOnly();
     bar.appendChild(first);
   }
   box.appendChild(bar);
@@ -3931,7 +4096,7 @@ async function openSnapshotDetail(id) {
   addBtn('AI 补充网站信息', () => runSnapAI(s, false), 'ai');
   addBtn('导出 JSON', async () => { const r = await hub.snapshotExport(s.id); if (r.ok) toast('已导出 ' + r.filePath); });
   addBtn('删除快照', async () => {
-    if (!(await askConfirm('删除这份快照？页签数据会从 TraceHub 移除（不会关闭浏览器）。', '删除'))) return;
+    if (!(await askConfirm('删除这份快照？页签数据会从 TraceHub 移除（不会关闭浏览器）。', '删除', true))) return;
     await hub.snapshotDelete(s.id);
     snapState.current = null;
     showSnapshots();
@@ -4635,9 +4800,25 @@ async function init() {
   document.getElementById('sessCancel').onclick = () =>
     document.getElementById('sessionModal').classList.add('hidden');
   document.getElementById('sessOpen').onclick = async () => {
-    document.getElementById('sessionModal').classList.add('hidden');
     setStatus('正在请系统默认浏览器打开网址…');
-    await openHistoryUrlBatch(sessionUrls, sessionOpenOffset, true);
+    const r = await openHistoryUrlBatch(sessionUrls, sessionOpenOffset, false);
+    const api = todayActions();
+    const info = document.getElementById('sessionInfo');
+    if (info && api && api.historyReopenResultText && r) {
+      info.textContent = api.historyReopenResultText(r);
+    }
+    if (r && r.hasMore) {
+      sessionOpenOffset = r.nextOffset;
+      const openBtn = document.getElementById('sessOpen');
+      const nextN = Math.min(30, r.remaining);
+      if (openBtn) openBtn.textContent = `打开下一批（${nextN} 个）`;
+    } else if (r && !r.cancelled) {
+      const openBtn = document.getElementById('sessOpen');
+      if (openBtn) {
+        openBtn.textContent = '已全部处理';
+        openBtn.disabled = true;
+      }
+    }
   };
   document.getElementById('btnSync').onclick = async () => {
     setStatus('正在同步…');
@@ -4690,7 +4871,7 @@ async function init() {
   document.getElementById('cfgSave').onclick = saveSettings;
   document.getElementById('cfgTest').onclick = testAIConnection;
   document.getElementById('cfgClearKey').onclick = async () => {
-    if (!(await askConfirm('清除本机保存的 AI / Jina 密钥？清除后需重新填写。', '清除密钥'))) return;
+    if (!(await askConfirm('清除本机保存的 AI / Jina 密钥？清除后需重新填写。', '清除密钥', true))) return;
     await hub.clearSecrets();
     document.getElementById('cfgApiKey').value = '';
     document.getElementById('cfgJinaKey').value = '';

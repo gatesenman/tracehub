@@ -22,7 +22,7 @@
       recentlySeen,
       persistHonesty: recentlySeen
         ? '已配对扩展时，将请扩展保存此刻真实已打开的页签（默认跳过隐身窗口）。只有保存成功后才允许关闭。保存完成前不会关闭任何页签。'
-        : '未配对扩展。将读取 Chrome / Edge 会话文件里已写盘的页签。这可能不是此刻页签条；文件被占用时可能读到旧档或失败。请先预览确认再保存。保存成功前不会关闭任何页签。',
+        : '未配对扩展。将读取 Chrome / Edge 当前会话文件里已写盘的页签。这可能不是此刻页签条。请先预览确认再保存。保存成功前不会关闭任何页签。',
       organizeNote: '保存后会同步最近一段浏览历史，归入今日和时间树，并用本地域名规则做一次分类总览，方便以后找回。',
       closeHonesty: recentlySeen
         ? '快照成功保存到本机后，需要你再次确认并勾选「未保存表单可能丢失」，才会请扩展按页签核对后关闭。不会结束整个浏览器进程，也不能保护未保存的表单或文档。'
@@ -107,12 +107,21 @@
     };
   }
 
+
+  function confirmPreviewCopy(plan) {
+    if (plan && plan.persistVia === 'extension') {
+      return '将请扩展保存此刻打开的页签。保存完成前不会关闭任何页签。不能保护未保存的表单，也不会结束整个浏览器进程。';
+    }
+    return '未配对扩展时，读取的是 Chrome / Edge 的当前会话文件，可能不是此刻正在看的页签。保存完成前不会关闭任何页签。未配对时不能按页签精确关闭，也不能保护未保存的表单，不会结束整个浏览器进程。';
+  }
+
   return {
     CAPTURE_WAIT_MS,
     planEndOfDay,
     persistAllowsClose,
     unpairedCloseAlternatives,
     closeConfirmCopy,
+    confirmPreviewCopy,
     organizeSummaryText,
     pickPreferredSessionProfile,
     actionButtonLabel,
