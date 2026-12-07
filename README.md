@@ -4,9 +4,9 @@
 
 A local-first desktop app that unifies multi-browser history and tab snapshots on this computer.
 
-**Latest release:** [v1.2.15](https://github.com/gatesenman/tracehub/releases/tag/v1.2.15)
+**Latest release:** [v1.2.16](https://github.com/gatesenman/tracehub/releases/tag/v1.2.16)
 
-TraceHub (拾迹) is a local-first Electron desktop app. It gathers browsing history from multiple browsers and, before you shut down, can save the tabs that are actually open as snapshots you can organize and restore in batches. The latest GitHub release at the time this document was written is v1.2.15. History is read-only with respect to each browser's own history database: the app does not write back into those databases.
+TraceHub (拾迹) is a local-first Electron desktop app. It gathers browsing history from multiple browsers and, before you shut down, can save the tabs that are actually open as snapshots you can organize and restore in batches. The latest GitHub release at the time this document was written is v1.2.16. History is read-only with respect to each browser's own history database: the app does not write back into those databases.
 
 ## Screenshots
 
@@ -59,7 +59,7 @@ Windows packages (when built):
 ```bash
 npm ci
 npm run rebuild
-npm run pack:win   # produces TraceHub-1.2.15-setup.exe and TraceHub-1.2.15-portable.exe
+npm run pack:win   # produces TraceHub-1.2.16-setup.exe and TraceHub-1.2.16-portable.exe
 ```
 
 ## Usage

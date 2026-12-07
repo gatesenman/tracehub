@@ -4,9 +4,9 @@
 
 Eine lokal vorrangige Desktop-App, die den Verlauf mehrerer Browser und Register-Momentaufnahmen auf diesem Rechner vereinheitlicht.
 
-**Aktuelle Version:** [v1.2.15](https://github.com/gatesenman/tracehub/releases/tag/v1.2.15)
+**Aktuelle Version:** [v1.2.16](https://github.com/gatesenman/tracehub/releases/tag/v1.2.16)
 
-TraceHub (拾迹) ist eine lokal vorrangige Electron-Desktop-App. Sie sammelt den Browserverlauf mehrerer Browser und kann vor dem Herunterfahren die tatsächlich geöffneten Register als Momentaufnahmen speichern, die Sie ordnen und stapelweise wiederherstellen können. Die neueste GitHub-Version zum Zeitpunkt der Erstellung dieses Dokuments ist v1.2.15. Der Verlauf ist gegenüber der eigenen Verlaufsdatenbank jedes Browsers schreibgeschützt: die App schreibt nicht in diese Datenbanken zurück.
+TraceHub (拾迹) ist eine lokal vorrangige Electron-Desktop-App. Sie sammelt den Browserverlauf mehrerer Browser und kann vor dem Herunterfahren die tatsächlich geöffneten Register als Momentaufnahmen speichern, die Sie ordnen und stapelweise wiederherstellen können. Die neueste GitHub-Version zum Zeitpunkt der Erstellung dieses Dokuments ist v1.2.16. Der Verlauf ist gegenüber der eigenen Verlaufsdatenbank jedes Browsers schreibgeschützt: die App schreibt nicht in diese Datenbanken zurück.
 
 ## Screenshots
 
@@ -59,7 +59,7 @@ Windows-Pakete (wenn erstellt):
 ```bash
 npm ci
 npm run rebuild
-npm run pack:win   # erzeugt TraceHub-1.2.15-setup.exe und TraceHub-1.2.15-portable.exe
+npm run pack:win   # erzeugt TraceHub-1.2.16-setup.exe und TraceHub-1.2.16-portable.exe
 ```
 
 ## Verwendung

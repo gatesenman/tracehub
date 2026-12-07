@@ -4,9 +4,9 @@
 
 本机优先的桌面应用：把多款浏览器的浏览历史汇到一处，并把已打开的页签保存成可整理、可分批恢复的快照。
 
-**最新发行版:** [v1.2.15](https://github.com/gatesenman/tracehub/releases/tag/v1.2.15)
+**最新发行版:** [v1.2.16](https://github.com/gatesenman/tracehub/releases/tag/v1.2.16)
 
-拾迹 TraceHub 是本机优先的 Electron 桌面应用。它把多款浏览器的浏览历史汇到一处，并在关机前把真实已打开的页签保存成可整理、可分批恢复的快照。撰写本文时，GitHub 上的最新发行版为 v1.2.15。对各浏览器自己的历史库，本应用只读不写回。
+拾迹 TraceHub 是本机优先的 Electron 桌面应用。它把多款浏览器的浏览历史汇到一处，并在关机前把真实已打开的页签保存成可整理、可分批恢复的快照。撰写本文时，GitHub 上的最新发行版为 v1.2.16。对各浏览器自己的历史库，本应用只读不写回。
 
 ## 界面截图
 
@@ -59,7 +59,7 @@ npm start
 ```bash
 npm ci
 npm run rebuild
-npm run pack:win   # 产出 TraceHub-1.2.15-setup.exe 与 TraceHub-1.2.15-portable.exe
+npm run pack:win   # 产出 TraceHub-1.2.16-setup.exe 与 TraceHub-1.2.16-portable.exe
 ```
 
 ## 使用说明
