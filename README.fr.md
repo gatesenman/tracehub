@@ -4,9 +4,9 @@
 
 Une application de bureau d'abord locale qui unifie l'historique de plusieurs navigateurs et les instantanés d'onglets sur cet ordinateur.
 
-**Dernière version:** [v1.2.15](https://github.com/gatesenman/tracehub/releases/tag/v1.2.15)
+**Dernière version:** [v1.2.16](https://github.com/gatesenman/tracehub/releases/tag/v1.2.16)
 
-TraceHub (拾迹) est une application de bureau Electron d'abord locale. Elle rassemble l'historique de navigation de plusieurs navigateurs et, avant l'arrêt, peut enregistrer les onglets réellement ouverts comme des instantanés que vous pouvez organiser et restaurer par lots. La dernière version GitHub au moment de la rédaction de ce document est la v1.2.15. L'historique est en lecture seule par rapport à la base d'historique de chaque navigateur : l'application n'écrit pas en retour dans ces bases.
+TraceHub (拾迹) est une application de bureau Electron d'abord locale. Elle rassemble l'historique de navigation de plusieurs navigateurs et, avant l'arrêt, peut enregistrer les onglets réellement ouverts comme des instantanés que vous pouvez organiser et restaurer par lots. La dernière version GitHub au moment de la rédaction de ce document est la v1.2.16. L'historique est en lecture seule par rapport à la base d'historique de chaque navigateur : l'application n'écrit pas en retour dans ces bases.
 
 ## Captures d'écran
 
@@ -59,7 +59,7 @@ Paquets Windows (lorsqu'ils sont construits) :
 ```bash
 npm ci
 npm run rebuild
-npm run pack:win   # produit TraceHub-1.2.15-setup.exe et TraceHub-1.2.15-portable.exe
+npm run pack:win   # produit TraceHub-1.2.16-setup.exe et TraceHub-1.2.16-portable.exe
 ```
 
 ## Utilisation

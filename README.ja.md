@@ -4,9 +4,9 @@
 
 このコンピュータ上の複数ブラウザの履歴とタブスナップショットをまとめる、ローカル優先のデスクトップアプリ。
 
-**最新リリース:** [v1.2.15](https://github.com/gatesenman/tracehub/releases/tag/v1.2.15)
+**最新リリース:** [v1.2.16](https://github.com/gatesenman/tracehub/releases/tag/v1.2.16)
 
-TraceHub（拾迹）はローカル優先の Electron デスクトップアプリです。複数ブラウザの閲覧履歴を集め、終了前に、実際に開いているタブをスナップショットとして保存し、整理して一括復元できます。本稿執筆時点の最新 GitHub リリースは v1.2.15 です。履歴は各ブラウザ自身の履歴データベースに対して読み取り専用で、アプリはそれらのデータベースへ書き戻しません。
+TraceHub（拾迹）はローカル優先の Electron デスクトップアプリです。複数ブラウザの閲覧履歴を集め、終了前に、実際に開いているタブをスナップショットとして保存し、整理して一括復元できます。本稿執筆時点の最新 GitHub リリースは v1.2.16 です。履歴は各ブラウザ自身の履歴データベースに対して読み取り専用で、アプリはそれらのデータベースへ書き戻しません。
 
 ## スクリーンショット
 
@@ -59,7 +59,7 @@ Windows パッケージ（構築した場合）：
 ```bash
 npm ci
 npm run rebuild
-npm run pack:win   # TraceHub-1.2.15-setup.exe と TraceHub-1.2.15-portable.exe を生成
+npm run pack:win   # TraceHub-1.2.16-setup.exe と TraceHub-1.2.16-portable.exe を生成
 ```
 
 ## 使い方

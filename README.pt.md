@@ -4,9 +4,9 @@
 
 Uma aplicação de ambiente de trabalho que prioriza o local e unifica o histórico de vários navegadores e os instantâneos de separadores neste computador.
 
-**Última versão:** [v1.2.15](https://github.com/gatesenman/tracehub/releases/tag/v1.2.15)
+**Última versão:** [v1.2.16](https://github.com/gatesenman/tracehub/releases/tag/v1.2.16)
 
-O TraceHub (拾迹) é uma aplicação de ambiente de trabalho Electron que prioriza o local. Reúne o histórico de navegação de vários navegadores e, antes de encerrar, pode guardar os separadores realmente abertos como instantâneos que pode organizar e restaurar em lote. A versão mais recente do GitHub no momento em que este documento foi escrito é a v1.2.15. O histórico é só de leitura relativamente à base de histórico de cada navegador: a aplicação não escreve de volta nessas bases.
+O TraceHub (拾迹) é uma aplicação de ambiente de trabalho Electron que prioriza o local. Reúne o histórico de navegação de vários navegadores e, antes de encerrar, pode guardar os separadores realmente abertos como instantâneos que pode organizar e restaurar em lote. A versão mais recente do GitHub no momento em que este documento foi escrito é a v1.2.16. O histórico é só de leitura relativamente à base de histórico de cada navegador: a aplicação não escreve de volta nessas bases.
 
 ## Capturas de ecrã
 
@@ -59,7 +59,7 @@ Pacotes Windows (quando compilados):
 ```bash
 npm ci
 npm run rebuild
-npm run pack:win   # produz TraceHub-1.2.15-setup.exe e TraceHub-1.2.15-portable.exe
+npm run pack:win   # produz TraceHub-1.2.16-setup.exe e TraceHub-1.2.16-portable.exe
 ```
 
 ## Utilização

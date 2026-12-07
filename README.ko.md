@@ -4,9 +4,9 @@
 
 이 컴퓨터의 여러 브라우저 이력과 탭 스냅샷을 통합하는 로컬 우선 데스크톱 앱.
 
-**최신 릴리스:** [v1.2.15](https://github.com/gatesenman/tracehub/releases/tag/v1.2.15)
+**최신 릴리스:** [v1.2.16](https://github.com/gatesenman/tracehub/releases/tag/v1.2.16)
 
-TraceHub(拾迹)는 로컬 우선 Electron 데스크톱 앱입니다. 여러 브라우저의 탐색 이력을 모으고, 종료 전에 실제로 열려 있는 탭을 스냅샷으로 저장해 정리하고 일괄 복원할 수 있습니다. 이 문서를 작성할 당시 최신 GitHub 릴리스는 v1.2.15입니다. 이력은 각 브라우저 자신의 이력 데이터베이스에 대해 읽기 전용이며, 앱은 그 데이터베이스에 다시 쓰지 않습니다.
+TraceHub(拾迹)는 로컬 우선 Electron 데스크톱 앱입니다. 여러 브라우저의 탐색 이력을 모으고, 종료 전에 실제로 열려 있는 탭을 스냅샷으로 저장해 정리하고 일괄 복원할 수 있습니다. 이 문서를 작성할 당시 최신 GitHub 릴리스는 v1.2.16입니다. 이력은 각 브라우저 자신의 이력 데이터베이스에 대해 읽기 전용이며, 앱은 그 데이터베이스에 다시 쓰지 않습니다.
 
 ## 스크린샷
 
@@ -59,7 +59,7 @@ Windows 패키지(빌드한 경우):
 ```bash
 npm ci
 npm run rebuild
-npm run pack:win   # TraceHub-1.2.15-setup.exe와 TraceHub-1.2.15-portable.exe를 만듭니다
+npm run pack:win   # TraceHub-1.2.16-setup.exe와 TraceHub-1.2.16-portable.exe를 만듭니다
 ```
 
 ## 사용 방법
