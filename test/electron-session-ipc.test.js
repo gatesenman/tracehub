@@ -7,9 +7,9 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-describe('Linux isolated Electron renderer/IPC (synthetic session files)', () => {
+describe('isolated Electron renderer/IPC (synthetic session files)', () => {
   it('runs a hidden BrowserWindow preload invoke of list-preview-save and refuses close', { skip: process.env.TRACEHUB_RUN_EIPC !== '1' }, function () {
-    const electron = path.join(__dirname, '..', 'node_modules', 'electron', 'dist', 'electron');
+    const electron = require('electron');
     const harness = path.join(__dirname, '..', 'scripts', 'electron-session-ipc-test.js');
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tracehub-eipc-test-'));
     const reportPath = path.join(dir, 'report.json');
@@ -20,7 +20,7 @@ describe('Linux isolated Electron renderer/IPC (synthetic session files)', () =>
       TRACEHUB_DISABLE_SYNC: '1',
       ELECTRON_ENABLE_LOGGING: '1',
     };
-    if (!env.DISPLAY) env.DISPLAY = ':40';
+    if (process.platform === 'linux' && !env.DISPLAY) env.DISPLAY = ':40';
     const r = spawnSync(electron, [harness], {
       env,
       encoding: 'utf8',

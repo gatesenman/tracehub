@@ -34,7 +34,7 @@ Follow the commands and prerequisites documented in this repository’s README (
 
 ### Prerequisites documented in the README / README 中已写明的前置条件
 
-Node.js 18+ (20 recommended) to run from source. Stack: Electron 31 (main process + contextIsolation; renderer is native JS), better-sqlite3 for the local unified database, sql.js to read locked browser history (including WAL merge), optional OpenAI-compatible Chat Completions, and a companion Chrome / Edge Manifest V3 extension that uses the official tabs / windows / tabGroups APIs.
+Node.js 22.12 or later (24 LTS recommended) to run from source. Stack: Electron 31 (main process + contextIsolation; renderer is native JS), better-sqlite3 for the local unified database, sql.js to read locked browser history (including WAL merge), optional OpenAI-compatible Chat Completions, and a companion Chrome / Edge Manifest V3 extension that uses the official tabs / windows / tabGroups APIs.
 
 ### Documented install / build / run steps / README 中已写明的安装、构建或运行步骤
 
@@ -51,7 +51,8 @@ Windows packages (when built):
 ```bash
 npm ci
 npm run rebuild
-npm run pack:win   # produces TraceHub-1.2.15-setup.exe and TraceHub-1.2.15-portable.exe
+npm run pack:win   # produces TraceHub-<version>-setup.exe and TraceHub-<version>-portable.exe
+```
 
 Do not commit secrets, `.env` files with real values, API keys, `node_modules`, build output (`dist/`, `target/`, etc.), or logs.
 

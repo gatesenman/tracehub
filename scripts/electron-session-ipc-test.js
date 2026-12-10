@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * Linux isolated Electron renderer/IPC test for the session-file path.
+ * Isolated Electron renderer/IPC test for the session-file path.
  * Programmatic (hidden BrowserWindow + preload invoke), not a desktop driver
  * and not a real Chrome/Edge/Windows end-to-end test. Uses synthetic SNSS only.
  */
@@ -34,7 +34,7 @@ function writeAndExit(report, code) {
 app.whenReady().then(async () => {
   const report = {
     ok: false,
-    mode: 'linux-electron-renderer-ipc',
+    mode: 'electron-renderer-ipc',
     platform: process.platform,
     electron: process.versions.electron || null,
     userData: isolated,

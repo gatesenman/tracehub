@@ -14,7 +14,7 @@ const {
   publicProfileList,
   previewProfile,
 } = require('../shared/session-capture');
-const { defaultIO } = require('../shared/session-files');
+const { defaultIO, listSessionFiles, sessionFileRole } = require('../shared/session-files');
 const reopen = require('../shared/session-reopen');
 const snap = require('./snapshot-store');
 const { resolveExecutable } = require('./browser-launch');
@@ -55,6 +55,26 @@ function listProfilesPublic(opts = {}) {
   const io = opts.io || runtime.io || defaultIO();
   const roots = resolveRoots(opts);
   return publicProfileList(listChromiumProfiles({ roots, io }));
+}
+
+function readWorkspaceProfiles(browserIds, opts = {}) {
+  const io = opts.io || defaultIO();
+  const roots = resolveRoots(opts).filter((root) => browserIds.includes(root.id));
+  return listChromiumProfiles({ roots, io }).filter((p) => p.hasSessionFiles).map((p) => ({
+    key: p.key,
+    browserId: p.browserId,
+    profile: p.profile,
+    ...previewProfile({ ...p, profileDir: p._profileDir, io, roots }),
+  }));
+}
+
+function workspaceSessionSignature(browserIds, opts = {}) {
+  const io = opts.io || defaultIO();
+  const roots = resolveRoots(opts).filter((root) => browserIds.includes(root.id));
+  return JSON.stringify(listChromiumProfiles({ roots, io }).flatMap((profile) =>
+    listSessionFiles(profile._profileDir, io)
+      .filter((file) => sessionFileRole(file) === 'session')
+      .map((file) => JSON.stringify([file.path, file.mtime, file.size]))).sort());
 }
 
 function findProfileRecord(key, opts = {}) {
@@ -205,9 +225,11 @@ async function restoreSessionFileSnapshot(s, opts = {}) {
   const spawnFn = opts.spawnFn || runtime.spawnFn || ((exePath, args) => new Promise((resolve, reject) => {
     try {
       const child = spawn(exePath, args, { detached: true, stdio: 'ignore' });
-      child.on('error', (e) => reject(e));
-      if (typeof child.unref === 'function') child.unref();
-      resolve({ ok: true });
+      child.once('error', reject);
+      child.once('spawn', () => {
+        child.unref();
+        resolve({ ok: true });
+      });
     } catch (e) {
       reject(e);
     }
@@ -247,6 +269,8 @@ function registerSessionFileIpc({ ipcMain, store, getIo, getRoots }) {
 }
 
 module.exports = {
+  readWorkspaceProfiles,
+  workspaceSessionSignature,
   listProfilesPublic,
   previewByKey,
   savePreview,

@@ -14,7 +14,7 @@ const path = require('path');
 const Database = require('better-sqlite3');
 const { Store } = require('../src/main/store');
 const { SyncEngine, HISTORY_CATCHUP_META } = require('../src/main/sync');
-const { dayKeyShanghai, dayBoundsShanghai } = require('../src/main/day-tz');
+const { dayKeyLocal, dayBoundsLocal } = require('../src/main/day-tz');
 const { readProfileVisits } = require('../src/main/browsers');
 const { applyRollbackJournal, isHotJournal } = require('../src/main/sqlengine');
 
@@ -419,10 +419,10 @@ describe('repair a specific calendar day from browser history', () => {
 
   it('fills an old empty day far beyond 7 days without touching later days', async () => {
     const hist = new ChromeHistory(path.join(dir, 'chrome', 'Default', 'History'));
-    const oldDayStart = T0; // 2026-11-20 10:00 Asia/Shanghai
-    const oldDay = dayKeyShanghai(oldDayStart);
+    const oldDayStart = T0;
+    const oldDay = dayKeyLocal(oldDayStart);
     const recentStart = T0 + 20 * 24 * HOUR; // more than 7 days later
-    const recentDay = dayKeyShanghai(recentStart);
+    const recentDay = dayKeyLocal(recentStart);
     assert.notEqual(oldDay, recentDay);
     hist.visit('https://old-a.example/', oldDayStart);
     hist.visit('https://old-b.example/', oldDayStart + HOUR);
@@ -436,7 +436,7 @@ describe('repair a specific calendar day from browser history', () => {
     store.setSyncCursor('chrome', 'Default', { visitId: 5, visitTime: recentStart + HOUR });
     store.setMeta(HISTORY_CATCHUP_META, 'done');
     const browsers = [chromeBrowser(hist.file)];
-    const boundsOld = dayBoundsShanghai(oldDay);
+    const boundsOld = dayBoundsLocal(oldDay);
     assert.equal(store.countVisitsInRange(boundsOld.start, boundsOld.end), 0);
 
     const sync = await engine(browsers);
@@ -450,7 +450,7 @@ describe('repair a specific calendar day from browser history', () => {
     assert.equal(res.inserted, 3);
     assert.equal(res.day, oldDay);
     assert.equal(store.countVisitsInRange(boundsOld.start, boundsOld.end), 3);
-    const recentBounds = dayBoundsShanghai(recentDay);
+    const recentBounds = dayBoundsLocal(recentDay);
     assert.equal(store.countVisitsInRange(recentBounds.start, recentBounds.end), 2);
     assert.equal(storeRows(store).length, 5);
     assert.equal(uniqueKeys(storeRows(store)).size, 5);
@@ -458,8 +458,8 @@ describe('repair a specific calendar day from browser history', () => {
 
   it('repairs a day that already has partial data so the hub matches the browser, keeping extra hub rows', async () => {
     const hist = new ChromeHistory(path.join(dir, 'chrome', 'Default', 'History'));
-    const dayStart = T0 + 3 * HOUR; // still 2026-11-20
-    const day = dayKeyShanghai(dayStart);
+    const dayStart = T0 + 3 * HOUR;
+    const day = dayKeyLocal(dayStart);
     hist.visit('https://keep-a.example/', dayStart);
     hist.visit('https://miss-b.example/', dayStart + 10 * 60000);
     hist.visit('https://miss-c.example/', dayStart + 20 * 60000);
@@ -473,7 +473,7 @@ describe('repair a specific calendar day from browser history', () => {
     ]);
     store.setSyncCursor('chrome', 'Default', { visitId: 5, visitTime: dayStart + 40 * 60000 });
     store.setMeta(HISTORY_CATCHUP_META, 'done');
-    const bounds = dayBoundsShanghai(day);
+    const bounds = dayBoundsLocal(day);
     assert.equal(store.countVisitsInRange(bounds.start, bounds.end), 3);
 
     const sync = await engine([chromeBrowser(hist.file)]);
@@ -501,7 +501,7 @@ describe('repair a specific calendar day from browser history', () => {
 
   it('full catch-up also fills an old empty day, and a second run inserts 0', async () => {
     const hist = new ChromeHistory(path.join(dir, 'chrome', 'Default', 'History'));
-    const oldDay = dayKeyShanghai(T0);
+    const oldDay = dayKeyLocal(T0);
     hist.visit('https://ancient.example/', T0);
     hist.visit('https://recent.example/', T0 + 20 * 24 * HOUR);
     store.upsertVisits([
@@ -519,5 +519,33 @@ describe('repair a specific calendar day from browser history', () => {
     assert.equal(second.inserted, 0);
     assert.equal(storeRows(store).length, 2);
     assert.equal(uniqueKeys(storeRows(store)).size, 2);
+  });
+
+  it('repairs the same local day shown in the timeline across a daylight-saving change', async () => {
+    const savedTz = process.env.TZ;
+    process.env.TZ = 'America/New_York';
+    try {
+      const hist = new ChromeHistory(path.join(dir, 'chrome', 'Default', 'History'));
+      const day = '2026-03-08';
+      const bounds = dayBoundsLocal(day);
+      assert.equal(bounds.end - bounds.start, 23 * HOUR);
+      hist.visit('https://before.example/', bounds.start - 60000);
+      hist.visit('https://first.example/', bounds.start);
+      hist.visit('https://last.example/', bounds.end - 60000);
+      hist.visit('https://after.example/', bounds.end);
+      const sync = await engine([chromeBrowser(hist.file)]);
+      const result = await sync.repairDay(day);
+      sync.stop();
+      assert.deepEqual(result.errors, []);
+      assert.equal(result.inserted, 2);
+      assert.deepEqual(store.timelineForDay(day).map((item) => item.url), [
+        'https://last.example/', 'https://first.example/',
+      ]);
+      assert.deepEqual(store.listDays(), [{ day, count: 2 }]);
+      assert.equal(dayBoundsLocal('2026-02-30'), null);
+    } finally {
+      if (savedTz === undefined) delete process.env.TZ;
+      else process.env.TZ = savedTz;
+    }
   });
 });

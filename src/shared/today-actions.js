@@ -1,8 +1,7 @@
 'use strict';
 
 /**
- * 今日顶栏五个操作的文案与预览/同步/AI 流程说明（无 Node 内置依赖）。
- * 五个入口都保留在顶栏，不收进菜单。用语要让人一点就懂各自做什么。
+ * 今日顶栏、历史重开、补录及整理的文案与预览数据（无 Node 内置依赖）。
  */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) module.exports = factory();
@@ -15,23 +14,18 @@
     const hasAiKey = !!(opts && opts.hasAiKey);
     return {
       primary: [{
-        id: 'eod',
-        label: '关闭浏览器并记录',
+        id: 'workspace',
+        label: '浏览器工作区',
         kind: 'primary',
-        title: '先保存当前打开的页签，再整理最近浏览历史，只有保存成功并经你确认后才考虑关闭。不能保护未保存表单，也不会结束整个浏览器进程。',
+        title: '查看后台保存的网页、收工关闭浏览器、回来恢复工作区。',
       }],
-      secondary: [
+      secondary: [],
+      overflow: { label: '历史工具', items: [
         {
           id: 'reopen',
           label: '重开今日访问过的页面',
           kind: 'secondary',
           title: '根据今日浏览历史，按网址去重后先预览数量和清单，确认再打开。不会把每一次访问都当成新标签。不是恢复当前已打开的页签。',
-        },
-        {
-          id: 'save-only',
-          label: '只保存已打开的页签，不关闭',
-          kind: 'secondary',
-          title: '只把当前打开的页签存成快照，到这一步为止，不会关闭任何页签。未配对扩展时改为读取会话文件，请先预览再确认。',
         },
         {
           id: 'repair',
@@ -47,8 +41,7 @@
             ? '将先说明会把标题和网址发到你配置的 AI 接口；你确认后才发送。失败时回退到本地分类。'
             : '未配置 AI 密钥。点下去会先说明：可用本地域名规则筛选值得收藏的页面，不会把记录发到外部。也可去设置里配置 AI。',
         },
-      ],
-      overflow: { label: '更多', items: [] },
+      ] },
     };
   }
 

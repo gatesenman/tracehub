@@ -17,7 +17,7 @@ function walk(dir, acc = []) {
     if (SKIP_DIRS.has(ent.name)) continue;
     const p = path.join(dir, ent.name);
     if (ent.isDirectory()) walk(p, acc);
-    else if (ent.name.endsWith('.js')) acc.push(p);
+    else if (/\.(?:js|cjs)$/.test(ent.name)) acc.push(p);
   }
   return acc;
 }

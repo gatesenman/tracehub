@@ -4,7 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const { Worker } = require('worker_threads');
 const { detectBrowsers, readProfileVisits, readProfileVisitsInRange } = require('./browsers');
-const { dayKeyShanghai, dayBoundsShanghai } = require('./day-tz');
+const { dayBoundsLocal } = require('./day-tz');
 const { resolveHistoryWorkerPath } = require('./paths');
 
 // One-shot (and manually repeatable) full catch-up of visits that still
@@ -344,14 +344,14 @@ class SyncEngine {
     return days;
   }
 
-  // Repair one Asia/Shanghai calendar day from the browsers' own history.
+  // Repair one local calendar day from the browsers' own history.
   // Inserts missing (url, time, browser, profile) rows. Does not delete hub
   // visits for that day that are no longer in the browser, and does not
   // touch other days. Does not reset incremental cursors.
   async repairDay(day) {
     if (!this.running) return { inserted: 0, skipped: 'not-running', day };
     if (this.isSyncAllowed && !this.isSyncAllowed()) return { inserted: 0, skipped: 'onboarding', day };
-    const bounds = dayBoundsShanghai(day);
+    const bounds = dayBoundsLocal(day);
     if (!bounds) return { inserted: 0, skipped: 'bad-day', day };
     const hubBefore = this.store.countVisitsInRange
       ? this.store.countVisitsInRange(bounds.start, bounds.end)
@@ -413,4 +413,4 @@ class SyncEngine {
   }
 }
 
-module.exports = { SyncEngine, HISTORY_CATCHUP_META, dayKeyShanghai, dayBoundsShanghai };
+module.exports = { SyncEngine, HISTORY_CATCHUP_META };

@@ -35,7 +35,7 @@
         <button class="icon-btn tab" data-tab="categories" title="分类"></button>
         <button class="icon-btn tab" data-tab="bookmarks" title="收藏"></button>
         <button class="icon-btn tab" data-tab="report" title="报告"></button>
-        <button class="icon-btn tab" data-tab="snapshots" title="页签快照 / 关机前整理"></button>
+        <button class="icon-btn tab" data-tab="snapshots" title="浏览器工作区与页签快照"></button>
       </div>
       <select id="browserFilter" title="按浏览器筛选"></select>
       <div class="btn-group">
@@ -75,9 +75,9 @@
         <div class="cats" id="catsList"></div>
       </div>
       <div class="panel hidden" id="panel-bookmarks">
-        <div class="side-title"><span class="side-back" title="返回时间树">←</span>收藏夹</div>
+        <div class="side-title"><span class="side-back" title="返回时间树">←</span>收藏夹<button id="bmNewFolder" class="mini-btn" type="button">新建文件夹</button></div>
         <input id="bmFilter" class="side-filter" type="text" placeholder="模糊搜索收藏…" autocomplete="off" />
-        <div class="side-hint">把右侧卡片拖到文件夹即可归类；右键文件夹可重命名/删除</div>
+        <div class="side-hint">拖放收藏可移动。用文件夹旁的「···」管理分类。</div>
         <div class="cats" id="bmList"></div>
       </div>
       <div class="panel hidden" id="panel-report">
@@ -145,6 +145,10 @@
       <textarea id="cfgBlacklist" rows="3" placeholder="example.com"></textarea>
       <label class="check-row"><input id="cfgWeeklyNotify" type="checkbox" /> 每周推送阅读摘要桌面通知</label>
       <div class="cfg-section">系统</div>
+      <div class="test-row">
+        <button id="cfgCheckUpdates">检查更新…</button>
+        <button id="cfgAbout">关于 TraceHub</button>
+      </div>
       <label class="check-row"><input id="cfgAutoLaunch" type="checkbox" /> 开机自动启动（安装版生效）</label>
       <label class="check-row"><input id="cfgStartMin" type="checkbox" /> 启动时最小化到系统托盘</label>
       <label class="check-row"><input id="cfgMinTray" type="checkbox" /> 点最小化按钮时隐藏到托盘（不占任务栏）</label>
@@ -199,6 +203,31 @@
     <div class="palette-card">
       <input id="paletteInput" type="text" placeholder="输入过滤命令…  (Esc 关闭，Enter 执行首条；搜索请用顶部搜索框)" autocomplete="off" />
       <div id="paletteResults" class="palette-results"></div>
+    </div>
+  </div>
+
+  <div id="folderPicker" class="modal hidden">
+    <div class="modal-card small" role="dialog" aria-modal="true" aria-labelledby="folderPickerTitle">
+      <h3 id="folderPickerTitle">选择目标文件夹</h3>
+      <input id="folderPickerFilter" type="search" placeholder="搜索文件夹" aria-label="搜索文件夹" />
+      <select id="folderPickerChoices" size="6" aria-label="目标文件夹"></select>
+      <div class="modal-actions">
+        <button id="folderPickerCancel">取消</button>
+        <button id="folderPickerMove" class="primary">移动</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="workspaceModal" class="modal hidden">
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="workspaceTitle">
+      <h3 id="workspaceTitle">浏览器工作区</h3>
+      <p class="muted">TraceHub 运行时，每 20 秒读取 Chrome / Edge 已写入磁盘的普通窗口和网页。恢复时按原浏览器、配置和窗口重新打开网址。</p>
+      <p id="workspaceStatus" role="status"></p>
+      <div id="workspaceDetails"></div>
+      <div class="modal-actions">
+        <button id="workspaceToggle"></button>
+        <button id="workspaceDismiss">返回</button>
+      </div>
     </div>
   </div>
 

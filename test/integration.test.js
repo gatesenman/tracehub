@@ -281,14 +281,38 @@ describe('integration: store + HTTP bridge + snapshot IPC', () => {
 
   it('restores a valid sqlite backup after writing a safety copy', async () => {
     const other = path.join(dir, 'good-backup.sqlite');
-    const { Database } = (() => ({ Database: require('better-sqlite3') }))();
-    const db = new Database(other);
-    db.exec('CREATE TABLE t (id INTEGER); INSERT INTO t VALUES (42);');
-    db.close();
+    const backup = new Store(other);
+    await backup.init();
+    backup.addBookmark('https://backed-up.example/', 'Saved', '');
+    backup.close();
     assert.equal(isSqliteFile(other), true);
-    const result = restoreDatabase(path.join(dir, 'target.sqlite'), other, { safetyDir: dir });
+    const target = new Store(path.join(dir, 'target.sqlite'));
+    await target.init();
+    target.addBookmark('https://current.example/', 'Current', '');
+    const result = restoreDatabase(target.dbPath, other, { safetyDir: dir, closeLive: () => target.close() });
     assert.equal(result.ok, true);
-    assert.equal(isSqliteFile(path.join(dir, 'target.sqlite')), true);
+    const safety = new Store(result.safety);
+    await target.init();
+    await safety.init();
+    try {
+      assert.deepEqual(target.listBookmarks().map((row) => row.url), ['https://backed-up.example/']);
+      assert.deepEqual(safety.listBookmarks().map((row) => row.url), ['https://current.example/']);
+    } finally {
+      target.close();
+      safety.close();
+    }
+  });
+
+  it('rejects a valid SQLite file belonging to another app before closing the live store', () => {
+    const other = path.join(dir, 'other-app.sqlite');
+    const Database = require('better-sqlite3');
+    const db = new Database(other);
+    db.exec('CREATE TABLE unrelated (id INTEGER)');
+    db.close();
+    assert.throws(() => restoreDatabase(dbPath, other, {
+      closeLive: () => assert.fail('invalid backups must not close the live store'),
+    }), /TraceHub SQLite/);
+    assert.ok(store.db);
   });
 
   it('marks leftover unread read-later items as done when they are also bookmarks, once', async () => {

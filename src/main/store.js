@@ -3,6 +3,7 @@
 const path = require('path');
 const { openPersistentDatabase, persist, queryAll } = require('./sqlengine');
 const { migrateSnapshotTables } = require('./snapshot-store');
+const { dayKeyLocal: dayKey, dayBoundsLocal } = require('./day-tz');
 
 // Unified store persisted as a single SQLite file in the app's user data dir.
 class Store {
@@ -86,6 +87,7 @@ class Store {
       'ALTER TABLE visits ADD COLUMN from_url TEXT',
       'ALTER TABLE visits ADD COLUMN hidden INTEGER DEFAULT 0',
       'ALTER TABLE bookmarks ADD COLUMN folder TEXT',
+      'ALTER TABLE bookmarks ADD COLUMN folder_mode TEXT',
       `CREATE TABLE IF NOT EXISTS bookmark_folders (
         name TEXT PRIMARY KEY,
         created_at INTEGER
@@ -100,6 +102,7 @@ class Store {
       try { this.db.run(sql); } catch (e) { /* column already exists */ }
     }
     migrateSnapshotTables(this.db);
+    this.migrateBookmarkFolders();
     try { this.migrateDecoupleReadLater(); } catch (e) { /* ignore */ }
     this._scheduleSave();
     return this;
@@ -273,24 +276,20 @@ class Store {
   // Return distinct day buckets (local time) that have visits, newest first.
   // Aggregated in SQL so huge histories never materialize in JS memory.
   listDays() {
-    const tzOff = -new Date().getTimezoneOffset() * 60000;
     const rows = queryAll(
       this.db,
-      `SELECT CAST((visit_time + ?) / 86400000 AS INTEGER) AS d, COUNT(*) AS c
+      `SELECT local_day(visit_time) AS day, COUNT(*) AS count
          FROM visits WHERE hidden IS NULL OR hidden = 0
-        GROUP BY d ORDER BY d DESC`,
-      [tzOff]
+        GROUP BY day ORDER BY day DESC`
     );
-    return rows.map((r) => ({
-      day: dayKey(Number(r.d) * 86400000 - tzOff + 43200000),
-      count: Number(r.c),
-    }));
+    return rows;
   }
 
   // Return the timeline for a given day (YYYY-MM-DD), grouped by hour+domain.
   timelineForDay(day, browser = null) {
-    const dayStart = new Date(`${day}T00:00:00`).getTime();
-    const params = [dayStart, dayStart + 86400000];
+    const bounds = dayBoundsLocal(day);
+    if (!bounds) return [];
+    const params = [bounds.start, bounds.end];
     let where = `v.visit_time >= ? AND v.visit_time < ? AND ${NOT_HIDDEN}`;
     if (browser) {
       where += ' AND v.browser = ?';
@@ -434,19 +433,14 @@ class Store {
     if (!totals || !Number(totals.visits)) return null;
 
     // Per-day counts over the trend window (local days).
-    const tzOff = -new Date().getTimezoneOffset() * 60000;
     const since = Date.now() - trendDays * 86400000;
-    const trendRows = queryAll(
+    const trend = queryAll(
       this.db,
-      `SELECT CAST((visit_time + ?) / 86400000 AS INTEGER) AS d, COUNT(*) AS c
+      `SELECT local_day(visit_time) AS day, COUNT(*) AS count
          FROM visits WHERE ${cond} AND visit_time >= ?
-        GROUP BY d ORDER BY d ASC`,
-      [tzOff, ...params, since]
+        GROUP BY day ORDER BY day ASC`,
+      [...params, since]
     );
-    const trend = trendRows.map((r) => ({
-      day: dayKey(Number(r.d) * 86400000 - tzOff + 43200000),
-      count: Number(r.c),
-    }));
 
     const topPages = queryAll(
       this.db,
@@ -624,7 +618,8 @@ class Store {
       `SELECT v.url, MAX(v.visit_time) AS t, th.url AS thumb_url
          FROM visits v
          LEFT JOIN thumbs th ON th.url = v.url
-        WHERE v.url LIKE 'http%'
+        WHERE (v.url LIKE 'http://%' OR v.url LIKE 'https://%')
+          AND ${NOT_HIDDEN}
           AND (
             th.url IS NULL
             OR (th.failed = 1 AND th.captured_at <= ?)
@@ -770,6 +765,28 @@ class Store {
 
   // ---- bookmark folders ----------------------------------------------------
   // Folder names are '/'-separated paths (书签栏/前端), which form the tree.
+  migrateBookmarkFolders() {
+    this.db.run('BEGIN');
+    try {
+      for (const { name } of queryAll(this.db, 'SELECT name FROM bookmark_folders WHERE name LIKE ?', ['%/%/%'])) {
+        const dest = normalizeBookmarkFolder(name);
+        if (dest) {
+          this.db.run(`INSERT INTO bookmark_folders(name, created_at, position)
+            SELECT ?, created_at, position FROM bookmark_folders WHERE name = ?
+            ON CONFLICT(name) DO NOTHING`, [dest, name]);
+        }
+        this.db.run('DELETE FROM bookmark_folders WHERE name = ?', [name]);
+      }
+      for (const { folder } of queryAll(this.db, 'SELECT DISTINCT folder FROM bookmarks WHERE folder LIKE ?', ['%/%/%'])) {
+        this.db.run('UPDATE bookmarks SET folder = ? WHERE folder = ?', [normalizeBookmarkFolder(folder), folder]);
+      }
+      this.db.run('COMMIT');
+    } catch (e) {
+      this.db.run('ROLLBACK');
+      throw e;
+    }
+  }
+
   listBookmarkFolders() {
     const folders = queryAll(
       this.db,
@@ -795,8 +812,8 @@ class Store {
   }
 
   createBookmarkFolder(name) {
-    const n = String(name || '').trim().replace(/^\/+|\/+$/g, '');
-    if (!n) return false;
+    const n = normalizeBookmarkFolder(name);
+    if (!n || n !== String(name).trim()) return false;
     const max = queryAll(this.db, 'SELECT COALESCE(MAX(position), 0) AS p FROM bookmark_folders')[0].p;
     this.db.run(
       'INSERT INTO bookmark_folders(name, created_at, position) VALUES(?, ?, ?) ON CONFLICT(name) DO NOTHING',
@@ -809,33 +826,44 @@ class Store {
   // Renames/moves a folder subtree: all descendant folders and their bookmarks
   // get the new path prefix.
   renameBookmarkFolder(oldName, newName) {
-    const n = String(newName || '').trim().replace(/^\/+|\/+$/g, '');
-    if (!n || n === oldName) return false;
+    const n = normalizeBookmarkFolder(newName);
+    if (!n || n !== String(newName).trim() || n === oldName) return false;
     if (n.startsWith(oldName + '/')) return false; // cannot move into own subtree
-    this.createBookmarkFolder(n);
-    const rows = queryAll(
-      this.db,
-      `SELECT name FROM bookmark_folders WHERE name = ? OR name LIKE ?`,
-      [oldName, oldName + '/%']
-    );
-    for (const r of rows) {
-      const renamed = n + r.name.slice(oldName.length);
-      this.db.run('UPDATE OR REPLACE bookmark_folders SET name = ? WHERE name = ?', [renamed, r.name]);
+    const names = this.listBookmarkFolders().folders.map((f) => f.name);
+    const paths = names.filter((f) => f === oldName || f.startsWith(oldName + '/'));
+    if (!paths.length || paths.some((f) => {
+      const dest = n + f.slice(oldName.length);
+      return dest !== normalizeBookmarkFolder(dest) || names.includes(dest);
+    })) return false;
+    this.db.run('BEGIN');
+    try {
+      for (const oldPath of paths) {
+        const dest = n + oldPath.slice(oldName.length);
+        this.db.run('UPDATE bookmark_folders SET name = ? WHERE name = ?', [dest, oldPath]);
+        if (this.db.getRowsModified() === 0) this.createBookmarkFolder(dest);
+        this.db.run("UPDATE bookmarks SET folder = ?, folder_mode = 'manual' WHERE folder = ?", [dest, oldPath]);
+      }
+      this.db.run('COMMIT');
+    } catch (e) {
+      this.db.run('ROLLBACK');
+      throw e;
     }
-    // Bookmarks can reference folders that only exist on their rows (imports).
-    this.db.run('UPDATE bookmarks SET folder = ? WHERE folder = ?', [n, oldName]);
-    this.db.run(
-      `UPDATE bookmarks SET folder = ? || substr(folder, ?) WHERE folder LIKE ?`,
-      [n, oldName.length + 1, oldName + '/%']
-    );
     this._scheduleSave();
     return true;
   }
 
   // Deleting a folder subtree keeps its bookmarks (they become uncategorized).
   deleteBookmarkFolder(name) {
-    this.db.run('DELETE FROM bookmark_folders WHERE name = ? OR name LIKE ?', [name, name + '/%']);
-    this.db.run('UPDATE bookmarks SET folder = NULL WHERE folder = ? OR folder LIKE ?', [name, name + '/%']);
+    const prefix = name + '/';
+    this.db.run('BEGIN');
+    try {
+      this.db.run('DELETE FROM bookmark_folders WHERE name = ? OR instr(name, ?) = 1', [name, prefix]);
+      this.db.run("UPDATE bookmarks SET folder = NULL, folder_mode = 'manual' WHERE folder = ? OR instr(folder, ?) = 1", [name, prefix]);
+      this.db.run('COMMIT');
+    } catch (e) {
+      this.db.run('ROLLBACK');
+      throw e;
+    }
     this._scheduleSave();
   }
 
@@ -913,13 +941,14 @@ class Store {
     let imported = 0;
     for (const it of items || []) {
       if (!it.url || !/^https?:/i.test(it.url)) continue;
+      const folder = normalizeBookmarkFolder(it.folder);
       this.db.run(
         `INSERT INTO bookmarks(url, title, note, created_at, folder) VALUES(?, ?, '', ?, ?)
          ON CONFLICT(url) DO NOTHING`,
-        [it.url, it.title || it.url, Date.now(), it.folder || null]
+        [it.url, it.title || it.url, Date.now(), folder]
       );
       imported += this.db.getRowsModified();
-      if (it.folder) this.createBookmarkFolder(it.folder);
+      if (folder) this.createBookmarkFolder(folder);
     }
     this._scheduleSave();
     return imported;
@@ -927,7 +956,8 @@ class Store {
 
   // Top visited pages of a given local day (for "memory lane").
   dayHighlights(day, limit = 3) {
-    const dayStart = new Date(`${day}T00:00:00`).getTime();
+    const bounds = dayBoundsLocal(day);
+    if (!bounds) return [];
     const rows = queryAll(
       this.db,
       `SELECT v.url, v.title, COUNT(*) AS n, m.favicon
@@ -938,7 +968,7 @@ class Store {
         GROUP BY v.url
         ORDER BY n DESC, MAX(v.visit_time) DESC
         LIMIT ?`,
-      [dayStart, dayStart + 86400000, limit]
+      [bounds.start, bounds.end, limit]
     );
     return rows.map((r) => ({
       url: r.url,
@@ -974,10 +1004,44 @@ class Store {
   }
 
   setBookmarkFolder(url, folder) {
-    const f = folder ? String(folder).trim() : null;
+    const f = normalizeBookmarkFolder(folder);
     if (f) this.createBookmarkFolder(f);
-    this.db.run('UPDATE bookmarks SET folder = ? WHERE url = ?', [f, url]);
+    this.db.run("UPDATE bookmarks SET folder = ?, folder_mode = 'manual' WHERE url = ?", [f, url]);
     this._scheduleSave();
+  }
+
+  autoFileBookmark(url, suggested, base) {
+    const rows = queryAll(this.db, 'SELECT url, folder, folder_mode FROM bookmarks');
+    const original = rows.find((row) => row.url === url);
+    if (!original || original.folder || original.folder_mode === 'manual') return null;
+    const site = bookmarkSite(url);
+    const peers = rows.filter((row) => row.folder && bookmarkSite(row.url) === site);
+    const counts = new Map();
+    for (const row of peers) counts.set(row.folder, (counts.get(row.folder) || 0) + 1);
+    const top = [...counts.entries()].sort((a, b) => b[1] - a[1])[0];
+    const folders = this.listBookmarkFolders().folders;
+    const existingSuggestion = folders.find((f) => f.name === normalizeBookmarkFolder(suggested));
+    let folder = top && top[1] > peers.length / 2 ? top[0] : existingSuggestion?.name;
+    folder ||= normalizeBookmarkFolder(base) || '其他';
+    const related = peers.filter((row) => row.folder === folder && row.folder_mode === 'auto');
+    // Once a site has enough pages of its own, give the cluster a child
+    // folder and move only the pages previously filed by the app.
+    const shouldSplit = related.length >= 2 && !folder.includes('/') && site && peers.length === related.length;
+    if (shouldSplit) folder += '/' + site.replaceAll('/', ' · ').replace(/ · $/, '');
+    this.db.run('BEGIN');
+    try {
+      this.createBookmarkFolder(folder);
+      if (shouldSplit) {
+        for (const row of related) this.db.run("UPDATE bookmarks SET folder = ? WHERE url = ? AND folder_mode = 'auto'", [folder, row.url]);
+      }
+      this.db.run("UPDATE bookmarks SET folder = ?, folder_mode = 'auto' WHERE url = ?", [folder, url]);
+      this.db.run('COMMIT');
+    } catch (e) {
+      this.db.run('ROLLBACK');
+      throw e;
+    }
+    this._scheduleSave();
+    return folder;
   }
 
   setBookmarkNote(url, note) {
@@ -1316,17 +1380,20 @@ function domainOf(url) {
   }
 }
 
-function syncCursorKey(browser, profile) {
-  return `syncCursor:${JSON.stringify([String(browser || ''), String(profile || '')])}`;
+function normalizeBookmarkFolder(name) {
+  const parts = String(name || '').split('/').map((part) => part.trim()).filter(Boolean);
+  return [parts[0], parts.slice(1).join(' · ')].filter(Boolean).join('/') || null;
 }
 
-// Local-time day key YYYY-MM-DD.
-function dayKey(ms) {
-  const d = new Date(ms);
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
+function bookmarkSite(url) {
+  const domain = domainOf(url);
+  if (domain !== 'github.com' && domain !== 'gitlab.com') return domain;
+  const repo = new URL(url).pathname.split('/').filter(Boolean).slice(0, 2);
+  return domain + '/' + repo.join('/').toLowerCase();
+}
+
+function syncCursorKey(browser, profile) {
+  return `syncCursor:${JSON.stringify([String(browser || ''), String(profile || '')])}`;
 }
 
 module.exports = { Store, domainOf, dayKey, NOISE_URL_RE };

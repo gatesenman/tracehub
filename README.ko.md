@@ -42,7 +42,7 @@ TraceHub(拾迹)는 로컬 우선 Electron 데스크톱 앱입니다. 여러 브
 
 ## 요구 사항
 
-소스에서 실행하려면 Node.js 18+(권장은 20). 구성: Electron 31(메인 프로세스 + contextIsolation. 렌더러는 네이티브 JS), 로컬 통합 데이터베이스용 better-sqlite3, 잠긴 브라우저 이력 읽기(WAL 병합 포함)용 sql.js, 선택적 OpenAI 호환 Chat Completions, 공식 tabs / windows / tabGroups API를 쓰는 동반 Chrome / Edge Manifest V3 확장.
+소스에서 실행하려면 Node.js 22.12 이상(권장은 24 LTS). 구성: Electron 31(메인 프로세스 + contextIsolation. 렌더러는 네이티브 JS), 로컬 통합 데이터베이스용 better-sqlite3, 잠긴 브라우저 이력 읽기(WAL 병합 포함)용 sql.js, 선택적 OpenAI 호환 Chat Completions, 공식 tabs / windows / tabGroups API를 쓰는 동반 Chrome / Edge Manifest V3 확장.
 
 ## 설치
 
@@ -95,9 +95,9 @@ npm run pack:win   # TraceHub-1.2.16-setup.exe와 TraceHub-1.2.16-portable.exe�
 
 ## 版本检查与更新
 
-- **当前版本**：见本仓库 `package.json` / `VERSION` / 应用关于对话框中的版本号。
-- **检查最新版**：打开 [GitHub Releases](https://github.com/gatesenman/tracehub/releases/latest)，或在桌面应用中使用 **帮助 → 检查更新…**（若提供）。
-- **在线更新**：桌面安装版可从关于/帮助入口下载最新 Release 安装包并打开安装；库与 CLI 请使用对应包管理器或 `git pull` 后按文档重新安装。
+- **当前版本**：见本仓库 `package.json` 或应用的 **设置 → 系统 → 关于 TraceHub**。
+- **检查更新**：在支持此入口的版本中，打开 **设置 → 系统 → 检查更新…**。也可以直接访问 [GitHub Releases](https://github.com/gatesenman/tracehub/releases/latest)。
+- **下载新版**：应用通过默认浏览器打开适用的 Windows 安装包或便携版下载，其他平台可查看发布页。下载完成后按所用版本手动更新。
 - **命令行检查（可选）**：
 
 ```bash

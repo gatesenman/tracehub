@@ -42,7 +42,7 @@
 
 ## 執行環境
 
-從源碼運行需要 Node.js 18+（推薦 20）。技術棧：Electron 31（主處理程序 + contextIsolation；渲染層爲原生 JS）、本機統一庫 better-sqlite3、用 sql.js 唯讀解析被鎖定的瀏覽器歷史（含 WAL 合併）、可選 OpenAI 相容 Chat Completions，以及配套的 Chrome / Edge Manifest V3 擴充（官方 tabs / windows / tabGroups API）。
+從源碼運行需要 Node.js 22.12 或較新版本（推薦 24 LTS）。技術棧：Electron 31（主處理程序 + contextIsolation；渲染層爲原生 JS）、本機統一庫 better-sqlite3、用 sql.js 唯讀解析被鎖定的瀏覽器歷史（含 WAL 合併）、可選 OpenAI 相容 Chat Completions，以及配套的 Chrome / Edge Manifest V3 擴充（官方 tabs / windows / tabGroups API）。
 
 ## 安裝
 
@@ -99,9 +99,9 @@ npm run pack:win   # 產出 TraceHub-1.2.16-setup.exe 與 TraceHub-1.2.16-portab
 
 ## 版本检查与更新
 
-- **当前版本**：见本仓库 `package.json` / `VERSION` / 应用关于对话框中的版本号。
-- **检查最新版**：打开 [GitHub Releases](https://github.com/gatesenman/tracehub/releases/latest)，或在桌面应用中使用 **帮助 → 检查更新…**（若提供）。
-- **在线更新**：桌面安装版可从关于/帮助入口下载最新 Release 安装包并打开安装；库与 CLI 请使用对应包管理器或 `git pull` 后按文档重新安装。
+- **当前版本**：见本仓库 `package.json` 或应用的 **设置 → 系统 → 关于 TraceHub**。
+- **检查更新**：在支持此入口的版本中，打开 **设置 → 系统 → 检查更新…**。也可以直接访问 [GitHub Releases](https://github.com/gatesenman/tracehub/releases/latest)。
+- **下载新版**：应用通过默认浏览器打开适用的 Windows 安装包或便携版下载，其他平台可查看发布页。下载完成后按所用版本手动更新。
 - **命令行检查（可选）**：
 
 ```bash

@@ -3,6 +3,8 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('api', {
+  checkForUpdate: () => ipcRenderer.invoke('gatesenman:check-update'),
+  showAbout: () => ipcRenderer.invoke('gatesenman:about'),
   detectBrowsers: () => ipcRenderer.invoke('browsers:detect'),
   syncNow: () => ipcRenderer.invoke('sync:now'),
   catchUpHistory: () => ipcRenderer.invoke('sync:catch-up'),
@@ -74,6 +76,10 @@ contextBridge.exposeInMainWorld('api', {
   askHistory: (question) => ipcRenderer.invoke('ask:history', question),
   getOntology: (days) => ipcRenderer.invoke('ontology:get', days),
   onHistoryUpdated: (cb) => ipcRenderer.on('history:updated', (_e, stats) => cb(stats)),
+  workspaceState: () => ipcRenderer.invoke('workspace:state'),
+  workspaceEnabled: (enabled) => ipcRenderer.invoke('workspace:enabled', enabled),
+  workspaceClose: (id) => ipcRenderer.invoke('workspace:close', id),
+  workspaceReopen: (id) => ipcRenderer.invoke('workspace:reopen', id),
   copyText: (text) => ipcRenderer.invoke('clipboard:write', text),
   testAI: () => ipcRenderer.invoke('ai:test'),
   blacklistAdd: (domain) => ipcRenderer.invoke('blacklist:add', domain),
