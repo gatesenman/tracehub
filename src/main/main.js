@@ -16,14 +16,13 @@ const { fetchSiteMeta, fetchReadableContent, fetchLocalText, faviconFor } = requ
 const { ThumbWorker } = require('./thumbs');
 const ai = require('./ai');
 const { startBridge, registerSnapshotIpc } = require('./snapshot-service');
+const { createWorkspace } = require('./workspace');
 const { restoreDatabase } = require('./backup');
 const { openHttpUrlList } = require('../shared/open-urls');
 const { shouldApplyLoginItemSettings } = require('../shared/login-item');
 const { domainOf } = require('./store');
 
-// The thumbnail worker renders pages in an offscreen window; offscreen
-// rendering is only reliable with hardware acceleration off (with it on, the
-// GPU process can crash and take the whole app down, especially on Windows).
+// Keep Chromium GPU process failures from bringing down the app on Windows.
 app.disableHardwareAcceleration();
 
 // Isolated userData must be applied before the single-instance lock so a
@@ -69,6 +68,7 @@ let config = null;
 let sync = null;
 let enricher = null;
 let thumbs = null;
+let workspace = null;
 let tray = null;
 let quitting = false;
 let tabBridge = null;
@@ -251,12 +251,9 @@ async function archiveBookmark(url, title, { autoFile = true } = {}) {
       const folders = store.listBookmarkFolders().folders.map((f) => f.name);
       const m = await ai.aiBookmarkMeta(cfg.ai, {
         url, title, description: meta.description || '', content: content || '',
-      }, folders).catch(() => null);
+      }, folders).catch(() => ai.aiBookmarkMeta({}, { url, title }, folders));
       if (m) {
-        if (m.folder) {
-          store.setBookmarkFolder(url, m.folder);
-          result.folder = m.folder;
-        }
+        result.folder = store.autoFileBookmark(url, m.folder, m.category);
         if (m.category || (m.tags && m.tags.length)) {
           store.setCategory(url, m.category || '未分类', m.tags || [], m.description || '');
           result.tags = m.tags || [];
@@ -266,7 +263,12 @@ async function archiveBookmark(url, title, { autoFile = true } = {}) {
     }
 
     if (thumbs) await thumbs.capture(url).catch(() => false);
-  } catch (e) { /* best-effort */ }
+  } catch (e) {
+    if (autoFile && !result.folder) {
+      const local = await ai.aiBookmarkMeta({}, { url, title }, []);
+      result.folder = store.autoFileBookmark(url, null, local.category);
+    }
+  }
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.send('bookmark:archived', result);
   }
@@ -401,6 +403,8 @@ async function bootstrap() {
   thumbs.start();
   // 清理历史空帧（不改 thumbsEnabled）。扫描在后台进行，避免堵住启动。
   thumbs.invalidateUninformativeThumbs().catch((e) => console.error('thumb invalidate failed', e));
+  workspace = createWorkspace({ store, config, isPaused: isPausedNow });
+  if (!process.env.TRACEHUB_SMOKE && !process.env.TRACEHUB_DISABLE_SYNC) workspace.start();
 
   if (process.env.TRACEHUB_BRIDGE_PORT) {
     config.update({ bridgePort: Number(process.env.TRACEHUB_BRIDGE_PORT) });
@@ -438,6 +442,10 @@ async function bootstrap() {
 
 function registerIpc() {
   registerGatesenmanUpdates({ app, dialog, shell, ipcMain, getMainWindow: () => mainWindow });
+  ipcMain.handle('workspace:state', () => workspace.state());
+  ipcMain.handle('workspace:enabled', (_e, enabled) => workspace.setEnabled(enabled));
+  ipcMain.handle('workspace:close', (_e, id) => workspace.close(id));
+  ipcMain.handle('workspace:reopen', (_e, id) => workspace.reopen(id));
 
   ipcMain.handle('browsers:detect', async () => detectBrowsers().map((b) => ({
     id: b.id, name: b.name, engine: b.engine, profiles: b.profiles.map((p) => p.profile),
@@ -663,11 +671,11 @@ function registerIpc() {
   ipcMain.handle('memory:stale-bookmarks', async (_e, { days, limit } = {}) => store.staleBookmarks(days || 90, limit || 8));
   ipcMain.handle('bookmarks:folders', async () => store.listBookmarkFolders());
   ipcMain.handle('bookmarks:folder-create', async (_e, name) => {
-    store.createBookmarkFolder(name);
+    if (!store.createBookmarkFolder(name)) throw new Error('目录最多两级，且每一级都需要名称。');
     return store.listBookmarkFolders();
   });
   ipcMain.handle('bookmarks:folder-rename', async (_e, { oldName, newName }) => {
-    store.renameBookmarkFolder(oldName, newName);
+    if (!store.renameBookmarkFolder(oldName, newName)) throw new Error('无法更改文件夹，请检查同名目录和两级限制。');
     return store.listBookmarkFolders();
   });
   ipcMain.handle('bookmarks:folder-delete', async (_e, name) => {
@@ -1021,6 +1029,7 @@ app.on('before-quit', () => {
   if (sync) sync.stop();
   if (enricher) enricher.stop();
   if (thumbs) thumbs.stop();
+  if (workspace) workspace.stop();
   if (tabBridge) { try { tabBridge.stop(); } catch (e) { /* ignore */ } }
   if (store) store.save();
 });

@@ -89,7 +89,8 @@ async function openUrl(url) {
 }
 
 function thumbUrl(p) {
-  return 'file:///' + String(p).replace(/\\/g, '/');
+  const file = String(p).replace(/\\/g, '/');
+  return 'file://' + (file.startsWith('/') ? '' : '/') + encodeURI(file).replace(/#/g, '%23').replace(/\?/g, '%3F');
 }
 
 // 已入库但仍是近乎纯色的空帧：列表里退回无缩略图，预览也不弹出黑底/白底。
@@ -1015,6 +1016,82 @@ async function showCategory(category) {
 // state.bmFolder: '__all__' | '__unread__' | '__none__' | 文件夹名
 let savedCache = { merged: [], rlMap: new Map(), folders: [] };
 
+function chooseBookmarkFolder(choices) {
+  const modal = document.getElementById('folderPicker');
+  const search = document.getElementById('folderPickerFilter');
+  const select = document.getElementById('folderPickerChoices');
+  const move = document.getElementById('folderPickerMove');
+  const cancel = document.getElementById('folderPickerCancel');
+  const origin = document.activeElement;
+  const render = () => {
+    select.replaceChildren();
+    const query = search.value.trim().toLowerCase();
+    for (const [value, label] of choices) {
+      if (!label.toLowerCase().includes(query)) continue;
+      const option = el('option', null, label);
+      option.value = value;
+      select.appendChild(option);
+    }
+    select.selectedIndex = 0;
+    move.disabled = select.selectedIndex < 0;
+  };
+  search.value = '';
+  search.oninput = render;
+  render();
+  modal.classList.remove('hidden');
+  search.focus();
+  return new Promise((resolve) => {
+    const done = (value) => {
+      modal.classList.add('hidden');
+      origin?.focus();
+      resolve(value);
+    };
+    cancel.onclick = () => done(null);
+    move.onclick = () => { if (select.selectedIndex >= 0) done(select.value); };
+    select.ondblclick = move.onclick;
+    modal.onkeydown = (e) => {
+      if (e.key === 'Escape') { e.stopPropagation(); done(null); }
+      if (e.key === 'Enter' && (e.target === select || e.target === search)) move.click();
+    };
+  });
+}
+
+async function moveSavedBookmarks(urls) {
+  const dest = await chooseBookmarkFolder([
+    ...savedCache.folders.map((f) => [f.name, f.name]),
+    ['', '未分类'], ['/', '新建文件夹并移入'],
+  ]);
+  if (dest === null) return;
+  const folder = dest === '/' ? await promptFolderName('新建文件夹并移入') : dest;
+  if (folder === null) return;
+  for (const url of urls) await hub.setBookmarkFolder(url, folder);
+  state.bmSelected = new Set();
+  toast(`已移动 ${urls.length} 条收藏`);
+  await showSaved();
+}
+
+async function promptFolderName(label, value) {
+  const name = await askText(label, value);
+  if (name && name.includes('/')) {
+    toast('文件夹名称不能含有斜杠');
+    return null;
+  }
+  return name || null;
+}
+
+async function moveBookmarkFolder(src, dest) {
+  if (src === dest) return;
+  try {
+    await hub.renameBookmarkFolder(src, dest);
+    if (state.bmFolder === src || state.bmFolder?.startsWith(src + '/')) {
+      state.bmFolder = dest + state.bmFolder.slice(src.length);
+    }
+    await showSaved();
+  } catch (e) {
+    toast(e.message);
+  }
+}
+
 function bmFolderRow({ iconName, label, count, key, droppable = true, depth = 0 }) {
   const row = el('div', 'bm-folder' + (state.bmFolder === key ? ' active' : ''));
   if (depth) row.style.paddingLeft = `${10 + depth * 16}px`;
@@ -1032,12 +1109,10 @@ function bmFolderRow({ iconName, label, count, key, droppable = true, depth = 0 
       if (data.startsWith('bm-folder:')) {
         // Dropping a folder onto a folder moves it inside as a child.
         const src = data.slice('bm-folder:'.length);
-        if (key === '__none__' || key === src || key.startsWith(src + '/')) return;
+        if (key === '__none__' || key === src || key.includes('/')) return;
         const leaf = src.split('/').pop();
         const dest = `${key}/${leaf}`;
-        await hub.renameBookmarkFolder(src, dest);
-        if (state.bmFolder === src) state.bmFolder = dest;
-        toast(`已将「${leaf}」移入「${label}」`);
+        return moveBookmarkFolder(src, dest);
       } else {
         await hub.setBookmarkFolder(data, key === '__none__' ? null : key);
         toast(key === '__none__' ? '已移出文件夹' : `已移入「${label}」`);
@@ -1088,9 +1163,7 @@ function renderSavedSidebar() {
     const src = data.slice('bm-folder:'.length);
     if (!src.includes('/')) return;
     const leaf = src.split('/').pop();
-    await hub.renameBookmarkFolder(src, leaf);
-    if (state.bmFolder === src) state.bmFolder = leaf;
-    showSaved();
+    await moveBookmarkFolder(src, leaf);
   });
   list.appendChild(sep);
 
@@ -1119,23 +1192,25 @@ function renderSavedSidebar() {
       e.dataTransfer.setData('text/plain', 'bm-folder:' + node.name);
       e.dataTransfer.effectAllowed = 'move';
     });
-    row.addEventListener('contextmenu', (e) => {
+    const folderMenu = (e) => {
       e.preventDefault();
+      e.stopPropagation();
       const entries = [
-        ['新建子文件夹', async () => {
-          const n = await askText(`在「${node.label}」下新建子文件夹`);
-          if (n) { await hub.createBookmarkFolder(`${node.name}/${n}`); state.bmFolder = `${node.name}/${n}`; showSaved(); }
-        }],
         ['重命名', async () => {
-          const n = await askText('文件夹新名称', node.label);
+          const n = await promptFolderName('文件夹新名称', node.label);
           if (n && n !== node.label) {
             const parent = node.name.includes('/') ? node.name.slice(0, node.name.lastIndexOf('/') + 1) : '';
-            await hub.renameBookmarkFolder(node.name, parent + n);
-            if (state.bmFolder === node.name) state.bmFolder = parent + n;
-            showSaved();
+            await moveBookmarkFolder(node.name, parent + n);
           }
         }],
       ];
+      if (!depth) entries.unshift(['新建子文件夹', () => createFolder(node.name)]);
+      if (!node.children.length) entries.push(['移动文件夹…', async () => {
+        const dest = await chooseBookmarkFolder([
+          ['', '顶层'], ...roots.filter((r) => r !== node).map((r) => [r.name, r.label]),
+        ]);
+        if (dest !== null) await moveBookmarkFolder(node.name, dest ? `${dest}/${node.label}` : node.label);
+      }]);
       if (idx > 0) entries.push(['上移', async () => {
         await hub.reorderBookmarkFolder(node.name, siblings[idx - 1].name, false);
         showSaved();
@@ -1144,25 +1219,35 @@ function renderSavedSidebar() {
         await hub.reorderBookmarkFolder(node.name, siblings[idx + 1].name, true);
         showSaved();
       }]);
-      entries.push(['删除（含子文件夹；收藏保留，回到未分类）', async () => {
+      entries.push(['删除文件夹…', async () => {
+        if (!(await askConfirm(`删除「${node.name}」和其中的子文件夹？收藏会保留在「未分类」。`, '删除文件夹', true))) return;
         await hub.deleteBookmarkFolder(node.name);
         if (state.bmFolder === node.name || state.bmFolder.startsWith(node.name + '/')) state.bmFolder = '__all__';
         showSaved();
       }]);
       showMenuAt(e, entries);
-    });
+    };
+    row.addEventListener('contextmenu', folderMenu);
+    const menu = el('button', 'mini-btn bm-folder-menu', '···');
+    menu.setAttribute('aria-label', `管理文件夹 ${node.label}`);
+    menu.onclick = folderMenu;
+    row.appendChild(menu);
     list.appendChild(row);
     if (open) node.children.forEach((c, i) => renderNode(c, depth + 1, node.children, i));
   };
   const roots = bmFolderTree(folders);
   roots.forEach((n, i) => renderNode(n, 0, roots, i));
 
-  const add = withIcon(el('div', 'bm-folder add'), 'plus', ' 新建文件夹', { size: 14 });
-  add.onclick = async () => {
-    const n = await askText('新建文件夹');
-    if (n) { await hub.createBookmarkFolder(n); state.bmFolder = n; showSaved(); }
-  };
-  list.appendChild(add);
+  async function createFolder(parent) {
+    const n = await promptFolderName(parent ? `在「${parent}」下新建子文件夹` : '新建文件夹');
+    if (!n) return;
+    const path = parent ? `${parent}/${n}` : n;
+    await hub.createBookmarkFolder(path);
+    if (parent) state.bmOpen.delete(parent);
+    state.bmFolder = path;
+    await showSaved();
+  }
+  document.getElementById('bmNewFolder').onclick = () => createFolder('').catch((e) => toast(e.message));
 }
 
 // Run a long toolbar action with a visible in-progress state so it can't be
@@ -1240,6 +1325,9 @@ function askConfirm(msg, okLabel = '确定', danger = false) {
     cancel.onclick = () => done(false);
     ok.onclick = () => done(true);
     overlay.addEventListener('mousedown', (e) => { if (e.target === overlay) done(false); });
+    overlay.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') { e.stopPropagation(); done(false); }
+    });
     actions.appendChild(cancel);
     actions.appendChild(ok);
     card.appendChild(actions);
@@ -1654,13 +1742,16 @@ function showMenuAt(e, entries) {
   const menu = document.getElementById('ctxMenu');
   menu.innerHTML = '';
   for (const [label, fn] of entries) {
-    const it = el('div', 'ctx-item', label);
-    it.onclick = () => { menu.classList.add('hidden'); fn(); };
+    const it = el('button', 'ctx-item', label);
+    it.type = 'button';
+    it.onclick = () => { menu.classList.add('hidden'); Promise.resolve().then(fn).catch((e) => toast(e.message)); };
     menu.appendChild(it);
   }
   menu.classList.remove('hidden');
-  menu.style.left = Math.min(e.clientX, window.innerWidth - 240) + 'px';
-  menu.style.top = Math.min(e.clientY, window.innerHeight - entries.length * 34 - 10) + 'px';
+  const anchor = e.detail === 0 ? e.currentTarget?.getBoundingClientRect() : null;
+  menu.style.left = Math.max(0, Math.min(anchor?.left ?? e.clientX, window.innerWidth - 240)) + 'px';
+  menu.style.top = Math.max(0, Math.min(anchor?.bottom ?? e.clientY, window.innerHeight - menu.offsetHeight - 10)) + 'px';
+  menu.querySelector('button')?.focus();
 }
 
 const BM_FOLDER_LABELS = { __all__: '全部收藏', __unread__: '未读', __none__: '未分类' };
@@ -1748,29 +1839,7 @@ async function showSaved() {
       await fn(urls, e);
     };
     const mv = el('button', 'mini-btn', '移动到…');
-    mv.onclick = withSel(async (urls, e) => {
-      const entries = savedCache.folders.map((f) => [
-        `移到「${f.name}」`, async () => {
-          for (const u of urls) await hub.setBookmarkFolder(u, f.name);
-          toast(`已移动 ${urls.length} 条到「${f.name}」`);
-          state.bmSelected = new Set();
-          showSaved();
-        },
-      ]);
-      entries.push(['移出文件夹', async () => {
-        for (const u of urls) await hub.setBookmarkFolder(u, null);
-        state.bmSelected = new Set();
-        showSaved();
-      }]);
-      entries.push(['＋ 新建文件夹并移入', async () => {
-        const n = await askText('新建文件夹并移入');
-        if (!n) return;
-        for (const u of urls) await hub.setBookmarkFolder(u, n);
-        state.bmSelected = new Set();
-        showSaved();
-      }]);
-      showMenuAt(e, entries);
-    });
+    mv.onclick = withSel((urls) => moveSavedBookmarks(urls).catch((e) => toast(e.message)));
     tools.appendChild(mv);
     const mkRead = el('button', 'mini-btn', '标记已读');
     mkRead.onclick = withSel(async (urls) => {
@@ -1879,15 +1948,7 @@ function bmCard(m) {
   const moveBtn = withIcon(el('button', 'mini-btn'), 'folder', ' 移动', { size: 12 });
   moveBtn.onclick = (e) => {
     e.stopPropagation();
-    const entries = savedCache.folders.map((f) => [
-      `移到「${f.name}」`, async () => { await hub.setBookmarkFolder(m.url, f.name); showSaved(); },
-    ]);
-    if (m.folder) entries.push(['移出文件夹', async () => { await hub.setBookmarkFolder(m.url, null); showSaved(); }]);
-    entries.push(['＋ 新建文件夹并移入', async () => {
-      const n = await askText('新建文件夹并移入');
-      if (n) { await hub.setBookmarkFolder(m.url, n); showSaved(); }
-    }]);
-    showMenuAt(e, entries);
+    moveSavedBookmarks([m.url]).catch((e) => toast(e.message));
   };
   foot.appendChild(moveBtn);
   const arcBtn = withIcon(el('button', 'mini-btn'), 'copy', ' 原文', { size: 12 });
@@ -2138,12 +2199,17 @@ async function showToday() {
   let openHour = null;
   const cols = [];
   const sideRows = [];
-  const renderDetail = (h, toggle = true) => {
+  const renderDetail = (h, toggle = true, scroll = true) => {
     detail.innerHTML = '';
     cols.forEach((c) => c.classList.remove('active'));
     sideRows.forEach((r) => r.classList.remove('active'));
-    if ((toggle && openHour === h) || counts[h] === 0) { openHour = null; return; }
+    if ((toggle && openHour === h) || counts[h] === 0) {
+      openHour = null;
+      state.todayHour = null;
+      return;
+    }
     openHour = h;
+    state.todayHour = { day, h };
     cols[h].classList.add('active');
     if (sideRows[h]) sideRows[h].classList.add('active');
     const detailHead = el('div', 'hour-detail-head');
@@ -2154,24 +2220,37 @@ async function showToday() {
     detailHead.appendChild(reopenHour);
     detail.appendChild(detailHead);
     const hb = byHour.get(h);
-    const all = [];
-    for (const g of hb.domains) for (const item of g.entries) all.push(item);
-    // Incremental rendering keeps huge hours responsive.
-    let shown = 0;
-    const box = el('div');
-    const more = el('div', 'more-link');
-    const append = () => {
-      const next = Math.min(all.length, shown + 50);
-      for (const item of all.slice(shown, next)) box.appendChild(entryRow(item));
-      shown = next;
-      more.classList.toggle('hidden', shown >= all.length);
-      more.textContent = `加载更多（还有 ${all.length - shown} 条）`;
-    };
-    more.onclick = append;
-    append();
-    detail.appendChild(box);
-    detail.appendChild(more);
-    detail.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    for (const { domain, entries } of hb.domains) {
+      if (entries.length === 1) {
+        detail.appendChild(entryRow(entries[0]));
+        continue;
+      }
+      const group = el('details', 'domain-group today-domain-group');
+      const label = el('summary', 'today-domain-summary', domain);
+      label.appendChild(el('span', 'count-badge', `${entries.length} 个页面`));
+      group.appendChild(label);
+      const more = el('button', 'restore-btn hidden');
+      let shown = 0;
+      const append = () => {
+        const next = Math.min(entries.length, shown + 50);
+        for (const item of entries.slice(shown, next)) group.insertBefore(entryRow(item), more);
+        shown = next;
+        more.classList.toggle('hidden', shown === entries.length);
+        more.textContent = `加载更多（还有 ${entries.length - shown} 条）`;
+      };
+      group.addEventListener('toggle', () => { if (group.open && shown === 0) append(); });
+      const key = JSON.stringify([day, h, domain]);
+      state.todayOpenDomains ||= new Set();
+      group.open = state.todayOpenDomains.has(key);
+      group.addEventListener('toggle', () => {
+        if (group.open) state.todayOpenDomains.add(key);
+        else state.todayOpenDomains.delete(key);
+      });
+      more.onclick = append;
+      group.appendChild(more);
+      detail.appendChild(group);
+    }
+    if (scroll) detail.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
   // 左侧面板：0-23 小时列表
@@ -2211,6 +2290,7 @@ async function showToday() {
   hourSec.appendChild(chart);
   hourSec.appendChild(detail);
   body.appendChild(hourSec);
+  if (state.todayHour?.day === day) renderDetail(state.todayHour.h, false, false);
 
   // 今日浏览会话：按间隔自动分段；「重开本段」按历史打开网址，不是恢复当时窗口
   const sessSec = buildTodaySessions(day, tl);
@@ -3131,49 +3211,128 @@ function todayActions() { return window.TraceHubTodayActions || null; }
 function sessionFreshness() { return window.TraceHubSessionFreshness || null; }
 
 function renderTodayHeaderActions(headerActions, day) {
-  const api = todayActions();
-  const plan = api && api.planTodayHeaderActions
-    ? api.planTodayHeaderActions({ hasAiKey: false })
-    : {
-      primary: [{ id: 'eod', label: '关闭浏览器并记录', kind: 'primary', title: '' }],
-      secondary: [
-        { id: 'reopen', label: '重开今日访问过的页面', kind: 'secondary', title: '' },
-        { id: 'save-only', label: '只保存已打开的页签，不关闭', kind: 'secondary', title: '' },
-        { id: 'repair', label: '重新同步这一天', kind: 'secondary', title: '' },
-        { id: 'curate', label: '整理今日历史（本地规则）', kind: 'secondary', title: '' },
-      ],
+  const plan = todayActions().planTodayHeaderActions();
+  const primary = el('button', 'restore-btn primary', plan.primary[0].label);
+  primary.title = plan.primary[0].title;
+  primary.onclick = showWorkspace;
+  headerActions.appendChild(primary);
+  const more = el('details', 'header-more');
+  more.appendChild(el('summary', 'restore-btn', plan.overflow.label));
+  const menu = el('div', 'header-more-menu');
+  const handlers = { reopen: () => openSessionModal(day, null), repair: () => repairVisibleDay(day), curate: curateTodayFlow };
+  for (const item of plan.overflow.items) {
+    const btn = el('button', null, item.label);
+    btn.title = item.title;
+    btn.onclick = () => {
+      more.open = false;
+      Promise.resolve(handlers[item.id]()).catch((e) => toast(e.message));
     };
-  const run = (id) => {
-    if (id === 'eod') return startEndOfDayFlow();
-    if (id === 'reopen') return openSessionModal(day, null);
-    if (id === 'save-only') return startSaveOpenTabsOnly();
-    if (id === 'repair') return repairVisibleDay(day);
-    if (id === 'curate') return curateTodayFlow();
-  };
-  const buttons = {};
-  const addBtn = (item, cls) => {
-    const btn = el('button', cls, item.label);
-    if (item.title) btn.title = item.title;
-    btn.dataset.action = item.id;
-    btn.onclick = () => Promise.resolve(run(item.id)).catch((e) => toast(e.message || String(e)));
-    headerActions.appendChild(btn);
-    buttons[item.id] = btn;
-    return btn;
-  };
-  for (const item of plan.primary || []) addBtn(item, 'restore-btn primary');
-  for (const item of plan.secondary || []) addBtn(item, 'restore-btn');
-  // 五个入口都留在顶栏。若已配置 AI，把本地规则按钮改成对应文案。
-  hub.getConfig().then((cfg) => {
-    const hasKey = !!(cfg && cfg.ai && cfg.ai.hasKey);
-    if (!hasKey || !api) return;
-    const next = api.planTodayHeaderActions({ hasAiKey: true });
-    const curate = (next.secondary || []).find((it) => it.id === 'curate');
-    const btn = buttons.curate;
-    if (curate && btn) {
-      btn.textContent = curate.label;
-      btn.title = curate.title || '';
+    menu.appendChild(btn);
+  }
+  more.appendChild(menu);
+  headerActions.appendChild(more);
+}
+
+function showWorkspace() {
+  const modal = document.getElementById('workspaceModal');
+  if (!modal.classList.contains('hidden')) return;
+  const status = document.getElementById('workspaceStatus');
+  const details = document.getElementById('workspaceDetails');
+  const toggle = document.getElementById('workspaceToggle');
+  const dismiss = document.getElementById('workspaceDismiss');
+  const origin = document.activeElement;
+  let busy = false;
+  let rendered = '';
+  let closed = false;
+
+  async function run(action) {
+    if (busy) return;
+    busy = true;
+    try {
+      const result = await action();
+      if (result?.message) toast(result.message);
+    } catch (e) {
+      toast(e.message);
+    } finally {
+      busy = false;
+      refresh();
     }
-  }).catch(() => {});
+  }
+
+  function renderSaved(saved, label, model) {
+    if (!saved) return;
+    const box = el('details', 'domain-group');
+    const count = saved.profiles.reduce((n, profile) => n + profile.tabCount, 0);
+    box.appendChild(el('summary', 'today-domain-summary',
+      `${label} · ${count} 个网页 · ${new Date(saved.savedAt).toLocaleString()}`));
+    const topics = new Map();
+    for (const profile of saved.profiles) {
+      for (const win of profile.windows) {
+        for (const tab of win.tabs) topics.set(tab.category, (topics.get(tab.category) || 0) + 1);
+      }
+    }
+    box.appendChild(el('p', 'muted', [...topics].map(([name, n]) => `${name} ${n}`).join(' · ')));
+    box.addEventListener('toggle', () => {
+      if (box.open && !box.querySelector('.open-tabs-tree')) renderOpenTabsTree(box, saved.profiles);
+    });
+    details.appendChild(box);
+    const actions = el('div', 'snap-toolbar');
+    if (label === '后台工作区') {
+      const close = el('button', 'primary', '收工，关闭浏览器');
+      close.disabled = !model.canClose;
+      close.onclick = () => run(async () => {
+        if (await askConfirm('将关闭检测到的 Chrome / Edge 窗口。浏览器可能还未写入最近打开的网页，请核对工作区，并保存正在编辑的内容。', '关闭浏览器', true)) {
+          return hub.workspaceClose(saved.id);
+        }
+      });
+      actions.appendChild(close);
+    }
+    if (label === '上次收工' || saved.id !== model.lastClosed?.id) {
+      const restore = el('button', null, '恢复工作区');
+      restore.onclick = () => run(async () => {
+        if (await askConfirm(`将打开 ${count} 个网址。登录由浏览器配置决定，表单、下载和网页执行中的任务无法恢复。`, '打开网页')) {
+          return hub.workspaceReopen(saved.id);
+        }
+      });
+      actions.appendChild(restore);
+    }
+    details.appendChild(actions);
+  }
+
+  async function refresh() {
+    if (closed || busy) return;
+    try {
+      const m = await hub.workspaceState();
+      if (closed) return;
+      const key = JSON.stringify([m.enabled, m.supported, m.status, m.canClose, m.current?.id, m.lastClosed?.id]);
+      if (key === rendered) return;
+      rendered = key;
+      status.textContent = !m.supported ? '当前支持 Windows 上的 Chrome / Edge。'
+        : m.enabled ? m.status || '正在后台准备工作区…' : '后台整理已停用';
+      toggle.disabled = !m.supported;
+      toggle.textContent = m.enabled ? '停止后台整理' : '启用后台整理';
+      toggle.onclick = () => run(() => hub.workspaceEnabled(!m.enabled));
+      details.replaceChildren();
+      if (m.canClose || m.current?.id !== m.lastClosed?.id) renderSaved(m.current, '后台工作区', m);
+      renderSaved(m.lastClosed, '上次收工', m);
+    } catch (e) {
+      status.textContent = '无法读取工作区状态';
+    }
+  }
+
+  details.replaceChildren();
+  status.textContent = '正在读取工作区…';
+  toggle.disabled = true;
+  modal.classList.remove('hidden');
+  dismiss.focus();
+  const poll = setInterval(refresh, 3000);
+  dismiss.onclick = () => {
+    closed = true;
+    clearInterval(poll);
+    modal.classList.add('hidden');
+    origin?.focus();
+  };
+  refresh();
 }
 
 function resetInspectState() {
@@ -3784,7 +3943,7 @@ async function showSnapshots(selectId) {
   state.mode = 'snapshots';
   const header = document.getElementById('contentHeader');
   header.innerHTML = '';
-  header.appendChild(withIcon(el('span'), 'layers', ' 页签快照 / 关机前整理'));
+  header.appendChild(withIcon(el('span'), 'layers', ' 浏览器工作区与页签快照'));
   document.getElementById('statsBox').classList.add('hidden');
   document.getElementById('summaryBox').classList.add('hidden');
   const list = await hub.snapshotList();
@@ -3923,21 +4082,7 @@ async function showSessionFileCapture() {
   await loadProfiles();
 }
 
-function snapHeroCopy(paired) {
-  const ui = sessionFileUi();
-  if (ui && ui.workspaceHeroCopy) return ui.workspaceHeroCopy(paired);
-  return {
-    title: '关机前整理',
-    lead: '先保存打开的页签，再整理最近的浏览记录，最后经你确认才考虑关闭。',
-    honesty: paired
-      ? '不能保护未保存的表单。关闭时可能不会弹出“离开此页”，也不会结束整个浏览器进程。'
-      : '未装扩展时，保存的可能不是此刻正在看的页签，也不能替你精确关闭。请保存后自己在浏览器里关窗口。不能保护未保存的表单。',
-    primary: '关闭浏览器并记录',
-    moreLabel: '更多选项 / 装扩展',
-  };
-}
-
-function appendSnapMoreOptions(box) {
+function appendSnapMoreOptions(box, paired) {
   const cap = window.TraceHubCapabilities;
   const details = el('details', 'snap-more');
   details.appendChild(el('summary', null, '更多选项 / 装扩展'));
@@ -3961,6 +4106,14 @@ function appendSnapMoreOptions(box) {
   pair.onclick = () => copyPairingToken();
   const imp = el('button', null, '导入 JSON 快照');
   imp.onclick = () => document.getElementById('snapFile').click();
+  const manual = el('button', null, '手动保存页签');
+  manual.onclick = () => startSaveOpenTabsOnly();
+  bar.appendChild(manual);
+  if (paired) {
+    const close = el('button', null, '通过扩展按页签关闭');
+    close.onclick = () => startEndOfDayFlow();
+    bar.appendChild(close);
+  }
   bar.appendChild(ext); bar.appendChild(chromePage); bar.appendChild(edgePage); bar.appendChild(pair); bar.appendChild(imp);
   details.appendChild(bar);
   box.appendChild(details);
@@ -3968,44 +4121,14 @@ function appendSnapMoreOptions(box) {
 
 function snapIntro(bridgeDesc, opts) {
   const options = opts || {};
-  const d = bridgeDesc || { listening: false, recentlySeen: false };
-  const copy = snapHeroCopy(!!d.recentlySeen);
   const box = el('div', 'dash-section snap-hero' + (options.compact ? ' compact' : ''));
-  if (options.compact) {
-    const bar = el('div', 'snap-hero-actions');
-    const primary = el('button', 'primary', copy.primary);
-    primary.onclick = () => startEndOfDayFlow();
-    bar.appendChild(primary);
-    box.appendChild(bar);
-    box.appendChild(el('p', 'muted snap-hero-honesty', copy.honesty));
-    appendSnapMoreOptions(box);
-    return box;
-  }
-  box.appendChild(el('div', 'dash-title', copy.title));
-  box.appendChild(el('p', 'snap-hero-lead', copy.lead));
-  const steps = el('ol', 'snap-hero-steps');
-  steps.appendChild(el('li', null, '保存当前打开的页签'));
-  steps.appendChild(el('li', null, '整理最近的浏览记录'));
-  steps.appendChild(el('li', null, '确认后关闭浏览器（能关再关）'));
-  box.appendChild(steps);
-  const ui = sessionFileUi();
   const bar = el('div', 'snap-hero-actions');
-  const primary = el('button', 'primary', copy.primary);
-  primary.onclick = () => startEndOfDayFlow();
+  const primary = el('button', 'primary', '浏览器工作区');
+  primary.onclick = showWorkspace;
   bar.appendChild(primary);
-  if (options.empty && ui && ui.emptyWorkspaceButton) {
-    const first = el('button', null, ui.emptyWorkspaceButton());
-    first.onclick = () => startSaveOpenTabsOnly();
-    bar.appendChild(first);
-  }
   box.appendChild(bar);
-  if (options.empty) {
-    box.appendChild(el('p', 'muted snap-hero-empty', ui && ui.emptyWorkspaceHint
-      ? ui.emptyWorkspaceHint()
-      : '还没有保存过页签。先把当前打开的页面存下来。'));
-  }
-  box.appendChild(el('p', 'muted snap-hero-honesty', copy.honesty));
-  appendSnapMoreOptions(box);
+  if (options.empty) box.appendChild(el('p', 'muted', '还没有手动保存的页签快照。'));
+  appendSnapMoreOptions(box, !!bridgeDesc?.recentlySeen);
   return box;
 }
 
@@ -4583,24 +4706,28 @@ function kbCurrent() {
 // All dialogs share one dismiss pattern: Esc closes the topmost open one,
 // and clicking the dimmed overlay (outside the card) closes it too.
 function setupModalDismiss() {
+  const close = (modal) => {
+    if (modal.id === 'workspaceModal') document.getElementById('workspaceDismiss').click();
+    else if (modal.id === 'folderPicker') document.getElementById('folderPickerCancel').click();
+    else if (modal.id) modal.classList.add('hidden');
+    else modal.remove();
+  };
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
     const open = document.querySelectorAll('.modal:not(.hidden)');
     if (!open.length) return;
-    const top = open[open.length - 1];
-    // Static dialogs (with an id) hide; dynamically created overlays are removed.
-    if (top.id) top.classList.add('hidden');
-    else top.remove();
+    close(open[open.length - 1]);
   });
   for (const m of document.querySelectorAll('.modal')) {
     m.addEventListener('mousedown', (e) => {
-      if (e.target === m) m.classList.add('hidden');
+      if (e.target === m) close(m);
     });
   }
 }
 
 function setupKeyboardNav() {
   document.addEventListener('keydown', (e) => {
+    if (document.querySelector('.modal:not(.hidden)') || e.target.closest('button, summary, a')) return;
     const tag = (document.activeElement && document.activeElement.tagName) || '';
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
     if (!document.getElementById('palette').classList.contains('hidden')) return;

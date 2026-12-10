@@ -8,6 +8,32 @@ const path = require('path');
 const { Store } = require('../src/main/store');
 const { ThumbWorker } = require('../src/main/thumbs');
 
+it('serializes capture requests and skips queued work during a privacy pause', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tracehub-thumb-serial-'));
+  try {
+    let paused = false;
+    let finish;
+    const firstCapture = new Promise((resolve) => { finish = resolve; });
+    const worker = new ThumbWorker({}, dir, { isPaused: () => paused });
+    const started = [];
+    worker._capture = async (url) => {
+      started.push(url);
+      return firstCapture;
+    };
+    const first = worker.capture('https://one.example/');
+    const second = worker.capture('https://two.example/');
+    const third = worker.capture('https://three.example/');
+    await Promise.resolve();
+    assert.deepEqual(started, ['https://one.example/']);
+    paused = true;
+    finish(true);
+    assert.deepEqual(await Promise.all([first, second, third]), [true, false, false]);
+    assert.deepEqual(started, ['https://one.example/']);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 describe('thumb store queue and blank-file invalidation', () => {
   let dir;
   let store;

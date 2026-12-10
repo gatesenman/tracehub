@@ -18,7 +18,6 @@ function getElectron() {
   return require('electron');
 }
 
-const NOISE_RE = /^(chrome|edge|about|devtools|chrome-extension|file):/i;
 const SETTLE_MS = 1200;
 const RETRY_SETTLE_MS = 1500;
 const LOAD_TIMEOUT_MS = 20000;
@@ -50,15 +49,19 @@ class ThumbWorker {
     this.timer = null;
     this.win = null;
     this.busy = false;
+    this.pending = Promise.resolve();
+    this.stopped = false;
     this._invalidating = false;
     fs.mkdirSync(dir, { recursive: true });
   }
 
   start() {
+    this.stopped = false;
     this.timer = setInterval(() => this.tick().catch(() => {}), this.intervalMs);
   }
 
   stop() {
+    this.stopped = true;
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
     this._destroyWin();
@@ -91,6 +94,7 @@ class ThumbWorker {
         nodeIntegration: false,
         preload: path.join(__dirname, 'thumbs-preload.js'),
         images: true,
+        partition: 'tracehub-thumbnails',
         backgroundThrottling: false,
       },
     });
@@ -116,7 +120,7 @@ class ThumbWorker {
     if (this.isPaused && this.isPaused()) return;
     this.busy = true;
     try {
-      const urls = this.store.urlsNeedingThumb(2).filter((u) => !NOISE_RE.test(u));
+      const urls = this.store.urlsNeedingThumb(2);
       if (urls.length === 0) return;
       let changed = false;
       for (const url of urls) {
@@ -140,18 +144,30 @@ class ThumbWorker {
   }
 
   async _captureFrame(wc) {
-    const image = await wc.capturePage();
+    const image = await wc.capturePage(undefined, { stayHidden: true });
     const stats = assessNativeImage(image);
     return { image, stats };
   }
 
-  async capture(url) {
+  capture(url) {
+    // History and bookmark jobs share one BrowserWindow. A second loadURL
+    // would otherwise interrupt navigation or capture the wrong page.
+    const capture = this.pending.then(() => {
+      if (this.stopped || this.isPaused() || !/^https?:\/\//i.test(url)) return false;
+      return this._capture(url);
+    });
+    this.pending = capture.catch(() => {});
+    return capture;
+  }
+
+  async _capture(url) {
     const win = this._getWin();
     const wc = win.webContents;
+    let loadTimer;
     try {
       await Promise.race([
         wc.loadURL(url),
-        new Promise((_r, rej) => setTimeout(() => rej(new Error('timeout')), LOAD_TIMEOUT_MS)),
+        new Promise((_r, rej) => { loadTimer = setTimeout(() => rej(new Error('timeout')), LOAD_TIMEOUT_MS); }),
       ]);
       await this._settle(wc, SETTLE_MS);
       let { image, stats } = await this._captureFrame(wc);
@@ -160,6 +176,7 @@ class ThumbWorker {
         ({ image, stats } = await this._captureFrame(wc));
       }
       if (!stats.ok) throw new Error('uninformative capture: ' + (stats.reason || 'blank'));
+      if (this.stopped || this.isPaused()) return false;
       const small = image.resize({ width: 420 });
       const buf = small.toJPEG(72);
       const name = crypto.createHash('sha1').update(url).digest('hex') + '.jpg';
@@ -168,8 +185,11 @@ class ThumbWorker {
       this.store.setThumb(url, file, false);
       return true;
     } catch (e) {
-      this.store.setThumb(url, null, true);
+      if (!this.stopped && !this.isPaused()) this.store.setThumb(url, null, true);
       return false;
+    } finally {
+      clearTimeout(loadTimer);
+      if (!wc.isDestroyed()) wc.stop();
     }
   }
 

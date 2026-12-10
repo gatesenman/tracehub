@@ -36,6 +36,7 @@ class Config {
       minimizeToTray: false, // minimize button hides to tray instead of taskbar
       privacyPauses: [], // [{from, to}] — visits inside these windows are never recorded
       thumbsEnabled: false,
+      workspaceEnabled: false,
       contentFetchEnabled: false,
       onboardingCompleted: false,
       liveTabPermissionPrompted: false, // first-launch prompt to enable live-tab extension pairing

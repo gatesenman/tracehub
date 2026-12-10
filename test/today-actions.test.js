@@ -7,19 +7,18 @@ const path = require('node:path');
 const actions = require('../src/shared/today-actions');
 
 describe('today header information architecture', () => {
-  it('keeps all five actions visible, with wording that separates save-only from close-and-record', () => {
+  it('makes the browser workspace primary and groups history actions together', () => {
     const plan = actions.planTodayHeaderActions({ hasAiKey: false });
-    assert.deepEqual(plan.primary.map((i) => i.id), ['eod']);
-    assert.equal(plan.primary[0].label, '关闭浏览器并记录');
-    assert.deepEqual(plan.secondary.map((i) => i.id), ['reopen', 'save-only', 'repair', 'curate']);
-    assert.deepEqual((plan.overflow && plan.overflow.items) || [], []);
-    assert.equal(plan.secondary[1].label, '只保存已打开的页签，不关闭');
-    assert.match(plan.secondary[3].label, /本地规则/);
+    assert.deepEqual(plan.primary.map((i) => i.id), ['workspace']);
+    assert.equal(plan.primary[0].label, '浏览器工作区');
+    assert.deepEqual(plan.secondary, []);
+    assert.deepEqual(plan.overflow.items.map((i) => i.id), ['reopen', 'repair', 'curate']);
+    assert.match(plan.overflow.items[2].label, /本地规则/);
     const withKey = actions.planTodayHeaderActions({ hasAiKey: true });
-    assert.equal(withKey.secondary[3].label, 'AI 整理今日历史');
+    assert.equal(withKey.overflow.items[2].label, 'AI 整理今日历史');
   });
 
-  it('wires the renderer to the planned header and save-only flow', () => {
+  it('wires the renderer to the workspace and history tools', () => {
     const js = fs.readFileSync(path.join(__dirname, '../src/renderer/renderer.js'), 'utf8');
     const html = fs.readFileSync(path.join(__dirname, '../src/renderer/index.html'), 'utf8');
     assert.match(html, /today-actions\.js/);
@@ -29,7 +28,8 @@ describe('today header information architecture', () => {
     assert.match(js, /saveOnly/);
     assert.match(js, /assembleSessionConfirmView/);
     assert.doesNotMatch(js, /headerActions\.appendChild\(saveLive\)/);
-    assert.doesNotMatch(js, /el\('details', 'header-more'\)/);
+    assert.match(js, /primary\.onclick = showWorkspace/);
+    assert.match(js, /el\('details', 'header-more'\)/);
   });
 });
 

@@ -372,6 +372,8 @@ select:hover, select:focus { border-color: var(--accent); }
   font-size: 13px; color: var(--muted); cursor: pointer; padding: 4px 0;
 }
 .domain-head .domain-name { color: var(--text); font-weight: 500; }
+.today-domain-summary { cursor: pointer; padding: 8px 0; }
+.today-domain-summary .count-badge { margin-inline-start: 8px; }
 
 .entry {
   display: flex; gap: 12px; align-items: flex-start;
@@ -698,6 +700,8 @@ select:hover, select:focus { border-color: var(--accent); }
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .ctx-item:hover { background: var(--hover); color: var(--strong); }
+button.ctx-item { display: block; width: 100%; border: 0; background: transparent; text-align: left; }
+button.ctx-item:hover, button.ctx-item:focus-visible { background: var(--hover); color: var(--strong); }
 
 /* ---------- thumbnail hover preview ---------- */
 .thumb-preview {
@@ -871,6 +875,9 @@ body.light select { border-color: #c9cede; }
 .bm-folder.add { color: var(--muted); }
 .bm-folder.add:hover { color: var(--accent); }
 .bm-folder-count { margin-left: auto; font-size: 11px; color: var(--muted); }
+#bmNewFolder { margin-inline-start: auto; }
+.bm-folder-menu { padding: 0 4px; }
+#folderPickerChoices { display: block; width: 100%; margin-top: 8px; }
 .bm-folder-sep {
   margin: 10px 10px 4px; font-size: 11px; color: var(--muted);
   letter-spacing: 0.08em; text-transform: uppercase;

@@ -6,7 +6,7 @@ A local-first desktop app that unifies multi-browser history and tab snapshots o
 
 **Latest release:** [v1.2.16](https://github.com/gatesenman/tracehub/releases/tag/v1.2.16)
 
-TraceHub (拾迹) is a local-first Electron desktop app. It gathers browsing history from multiple browsers and, before you shut down, can save the tabs that are actually open as snapshots you can organize and restore in batches. The latest GitHub release at the time this document was written is v1.2.16. History is read-only with respect to each browser's own history database: the app does not write back into those databases.
+TraceHub (拾迹) is a local-first Electron desktop app for browser history, bookmarks and tab snapshots. It reads browser history databases without modifying them.
 
 ## Screenshots
 
@@ -29,8 +29,8 @@ TraceHub (拾迹) is a local-first Electron desktop app. It gathers browsing his
 ## Features
 
 - Unified, read-only import of local browsing history from supported browsers and profiles.
-- Tab snapshots for Chrome / Edge, including a “tidy up before shutdown” flow: save open tabs first, sync recent history, then close tabs only after confirmation when the companion extension is paired.
-- Session-file fallback when the extension is not paired (the preview may not be the live tab strip).
+- Experimental Windows browser workspace for Chrome and Edge. While enabled, it tries to read and organize tabs from local session files in the background. The companion extension still supports manual live-tab snapshots.
+- Today groups pages from the same domain within each hour. Bookmark folders support two levels, automatic filing and manual edits.
 - Optional automatic screenshots and body extraction are off by default, and they also stay off while recording is paused.
 - Privacy controls such as pausing recording, a domain blocklist (requires confirmation), noise cleanup, and backup/restore.
 - Export history as CSV / JSON (filenames start with `TraceHub-`). Snapshots can be exported as JSON on their own.
@@ -66,7 +66,7 @@ npm run pack:win   # produces TraceHub-1.2.16-setup.exe and TraceHub-1.2.16-port
 
 The first launch shows onboarding: choose which browsers / profiles to read history from, and whether to enable automatic screenshots and body extraction (both off by default). New history is not imported until onboarding is finished. The app also offers a live-tab permission: only after the companion extension is loaded in Chrome or Edge and paired can it see the tabs that are open right now. Choosing “later” does not affect history sync or reading tabs from session files. The app does not silently install or modify the extension for you.
 
-For “tidy up before shutdown” (1.2.14): open “Tab snapshots / tidy up before shutdown”, or click “Close the browser and record” on the Today page. Save open tabs first (paired extension: current tabs; unpaired: session-file preview, which may not be the live strip). After a successful save, recent history is synced to Today and the time tree. Tabs are closed only after confirmation and the “unsaved forms may be lost” checkbox when the extension is paired. If save fails, no tabs are closed. The app does not protect unsaved forms and does not terminate browser processes.
+Open the browser workspace from Today and enable background organization. The app tries to prepare a local recovery point every 20 seconds. Review the saved URLs before requesting normal window closure. Chrome and Edge can exclusively lock active session files on Windows. While a matching session is unreadable, closing from the workspace is unavailable. A readable session file can still lag behind tabs that the browser has yet to write. Restore reopens saved HTTP(S) URLs by browser profile and window.
 
 ## Configuration
 

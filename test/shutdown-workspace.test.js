@@ -25,19 +25,14 @@ function functionSource(src, name) {
   throw new Error('unclosed function ' + name);
 }
 
-describe('simplified 页签快照 / 关机前整理 first screen', () => {
-  it('puts short shutdown actions and one primary button on the first screen, with setup folded away', () => {
+describe('snapshots workspace', () => {
+  it('makes the browser workspace primary and keeps manual capture in advanced options', () => {
     const intro = functionSource(js, 'snapIntro');
     const more = functionSource(js, 'appendSnapMoreOptions');
-    assert.match(intro, /保存当前打开的页签/);
-    assert.match(intro, /整理最近的浏览记录/);
-    assert.match(intro, /确认后关闭浏览器（能关再关）/);
-    assert.match(intro, /startEndOfDayFlow/);
-    assert.match(intro, /copy\.primary/);
-    assert.match(js, /关闭浏览器并记录/);
-    const hero = functionSource(js, 'snapHeroCopy');
-    assert.match(hero, /关闭浏览器并记录/);
-    assert.match(intro, /emptyWorkspaceButton|保存当前打开的页签/);
+    assert.match(intro, /浏览器工作区/);
+    assert.match(intro, /showWorkspace/);
+    assert.match(more, /startSaveOpenTabsOnly/);
+    assert.match(more, /startEndOfDayFlow/);
     assert.match(intro, /appendSnapMoreOptions/);
     assert.match(intro, /snap-hero/);
     assert.doesNotMatch(intro, /127\.0\.0\.1/);
@@ -64,7 +59,7 @@ describe('simplified 页签快照 / 关机前整理 first screen', () => {
     assert.doesNotMatch(show, /emptyState\(/);
     assert.doesNotMatch(show, /从会话文件读取/);
     const intro = functionSource(js, 'snapIntro');
-    assert.match(intro, /emptyWorkspaceHint/);
+    assert.match(intro, /还没有手动保存的页签快照/);
   });
 
   it('existing snapshots open a scannable inspect view instead of the install tutorial', () => {
