@@ -3,6 +3,8 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('api', {
+  checkForUpdate: () => ipcRenderer.invoke('gatesenman:check-update'),
+  showAbout: () => ipcRenderer.invoke('gatesenman:about'),
   detectBrowsers: () => ipcRenderer.invoke('browsers:detect'),
   syncNow: () => ipcRenderer.invoke('sync:now'),
   catchUpHistory: () => ipcRenderer.invoke('sync:catch-up'),

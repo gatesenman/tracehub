@@ -42,7 +42,7 @@ TraceHub (拾迹) is a local-first Electron desktop app. It gathers browsing his
 
 ## Requirements
 
-Node.js 18+ (20 recommended) to run from source. Stack: Electron 31 (main process + contextIsolation; renderer is native JS), better-sqlite3 for the local unified database, sql.js to read locked browser history (including WAL merge), optional OpenAI-compatible Chat Completions, and a companion Chrome / Edge Manifest V3 extension that uses the official tabs / windows / tabGroups APIs.
+Node.js 22.12 or later (24 LTS recommended) to run from source. Stack: Electron 31 (main process + contextIsolation; renderer is native JS), better-sqlite3 for the local unified database, sql.js to read locked browser history (including WAL merge), optional OpenAI-compatible Chat Completions, and a companion Chrome / Edge Manifest V3 extension that uses the official tabs / windows / tabGroups APIs.
 
 ## Installation
 
@@ -97,12 +97,11 @@ Please report vulnerabilities privately via [GitHub Security Advisories](https:/
 
 This project is licensed under the MIT license. See the [LICENSE](LICENSE) file for details.
 
-## 版本检查与更新
+## Version checks and updates
 
-- **当前版本**：见本仓库 `package.json` / `VERSION` / 应用关于对话框中的版本号。
-- **检查最新版**：打开 [GitHub Releases](https://github.com/gatesenman/tracehub/releases/latest)，或在桌面应用中使用 **帮助 → 检查更新…**（若提供）。
-- **在线更新**：桌面安装版可从关于/帮助入口下载最新 Release 安装包并打开安装；库与 CLI 请使用对应包管理器或 `git pull` 后按文档重新安装。
-- **命令行检查（可选）**：
+In versions with the in-app update checker, open **Settings → System → Check for updates** (设置 → 系统 → 检查更新…). The matching Windows setup or portable asset downloads in your default browser. Install or replace it once the download is complete. You can also visit [GitHub Releases](https://github.com/gatesenman/tracehub/releases/latest).
+
+Check from the command line:
 
 ```bash
 curl -s https://api.github.com/repos/gatesenman/tracehub/releases/latest | python3 -c "import sys,json; d=json.load(sys.stdin); print(d.get('tag_name'), d.get('html_url'))"

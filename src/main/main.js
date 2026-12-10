@@ -5,6 +5,7 @@ const fs = require('fs');
 const { app, BrowserWindow, ipcMain, shell, dialog, Tray, Menu, globalShortcut, Notification, clipboard } = require('electron');
 const { parseLaunchFlags } = require('./cli-flags');
 const { runSelfTest, writeReport, defaultReportPath, defaultSelfTestUserData } = require('./self-test');
+const { registerGatesenmanUpdates } = require('./gatesenmanUpdateBridge.cjs');
 
 const { Store, NOISE_URL_RE } = require('./store');
 const { Config } = require('./config');
@@ -15,7 +16,7 @@ const { fetchSiteMeta, fetchReadableContent, fetchLocalText, faviconFor } = requ
 const { ThumbWorker } = require('./thumbs');
 const ai = require('./ai');
 const { startBridge, registerSnapshotIpc } = require('./snapshot-service');
-const { isSqliteFile, restoreDatabase } = require('./backup');
+const { restoreDatabase } = require('./backup');
 const { openHttpUrlList } = require('../shared/open-urls');
 const { shouldApplyLoginItemSettings } = require('../shared/login-item');
 const { domainOf } = require('./store');
@@ -436,6 +437,8 @@ async function bootstrap() {
 }
 
 function registerIpc() {
+  registerGatesenmanUpdates({ app, dialog, shell, ipcMain, getMainWindow: () => mainWindow });
+
   ipcMain.handle('browsers:detect', async () => detectBrowsers().map((b) => ({
     id: b.id, name: b.name, engine: b.engine, profiles: b.profiles.map((p) => p.profile),
   })));
@@ -868,31 +871,40 @@ function registerIpc() {
   // -------- backup & restore --------
   ipcMain.handle('backup:now', async () => runBackup(true));
   ipcMain.handle('backup:list', async () => listBackups());
+  let restoring = false;
   ipcMain.handle('backup:restore', async () => {
-    const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow, {
-      title: '选择要恢复的备份文件',
-      defaultPath: backupDir(),
-      filters: [{ name: 'SQLite 备份', extensions: ['sqlite'] }],
-      properties: ['openFile'],
-    });
-    if (canceled || !filePaths.length) return { restored: false };
-    const src = filePaths[0];
-    if (!isSqliteFile(src)) {
-      return { restored: false, error: '所选文件不是有效的 SQLite 备份，当前数据未改动' };
-    }
-    if (sync) sync.stop();
-    if (enricher) enricher.stop();
-    if (thumbs) thumbs.stop();
-    store.save();
+    if (restoring) return { restored: false, error: '已有恢复操作正在进行' };
+    restoring = true;
     try {
-      restoreDatabase(path.join(app.getPath('userData'), 'hub.sqlite'), src, { safetyDir: backupDir() });
+      const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow, {
+        title: '选择要恢复的备份文件',
+        defaultPath: backupDir(),
+        filters: [{ name: 'SQLite 备份', extensions: ['sqlite'] }],
+        properties: ['openFile'],
+      });
+      if (canceled || !filePaths.length) return { restored: false };
+      restoreDatabase(store.dbPath, filePaths[0], {
+        safetyDir: backupDir(),
+        closeLive: () => store.close(),
+      });
+      quitting = true;
+      const executable = process.env.PORTABLE_EXECUTABLE_FILE;
+      app.relaunch(executable ? { execPath: executable } : {});
+      app.exit(0);
+      return { restored: true };
     } catch (e) {
+      if (!store.db) {
+        try {
+          await store.init();
+        } catch (reopenError) {
+          console.error('failed to reopen database after restore', reopenError);
+          return { restored: false, error: `${e.message} 请重启 TraceHub 重新打开数据库。` };
+        }
+      }
       return { restored: false, error: e.message || String(e) };
+    } finally {
+      restoring = false;
     }
-    quitting = true;
-    app.relaunch();
-    app.exit(0);
-    return { restored: true };
   });
 
   registerSnapshotIpc({
@@ -1012,23 +1024,3 @@ app.on('before-quit', () => {
   if (tabBridge) { try { tabBridge.stop(); } catch (e) { /* ignore */ } }
   if (store) store.save();
 });
-
-/* gatesenman: version-check + online-update + copyright */
-try {
-  const __gsu = require("./gatesenmanUpdateBridge.cjs");
-  const __electron = require('electron');
-  const __pkg = require("../../package.json");
-  __gsu.registerGatesenmanUpdates({
-    app: __electron.app,
-    Menu: __electron.Menu,
-    dialog: __electron.dialog,
-    shell: __electron.shell,
-    ipcMain: __electron.ipcMain,
-    owner: 'gatesenman',
-    repo: "tracehub",
-    productName: __pkg.productName || __pkg.name || "tracehub",
-  });
-} catch (e) {
-  console.warn('[gatesenman-update] bridge failed', e);
-}
-

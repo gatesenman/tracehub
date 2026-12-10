@@ -2,6 +2,7 @@
 
 const { describe, it, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
+const path = require('node:path');
 const { pickChromiumSession, listSessionFiles, copyLocked, clearLockedCache, redactOrigin, honestyNote, filterHttpTabs } = require('../src/shared/session-files');
 const { previewProfile, listChromiumProfiles, publicProfileList } = require('../src/shared/session-capture');
 const { sampleTwoWindows, snss, tabWindow, nav, selectedNav, selectedTab } = require('./helpers/snss-build');
@@ -21,7 +22,7 @@ describe('session file selection and preview', () => {
       [PROF + '/Current Session']: { buf: Buffer.from('SNSS'), mtime: 50 },
     });
     const files = listSessionFiles(PROF, io);
-    assert.deepEqual(files.map((f) => f.path.split('/').pop() + ':' + f.kind), [
+    assert.deepEqual(files.map((f) => path.basename(f.path) + ':' + f.kind), [
       'Session_3:session', 'Tabs_2:tabs', 'Session_1:session', 'Current Session:session',
     ]);
   });
@@ -102,7 +103,7 @@ describe('session file selection and preview', () => {
     assert.equal(prev.windows[1].tabs[0].url, 'https://www.bilibili.com/');
     assert.ok(prev.origin.sourceFileBase);
     assert.ok(!JSON.stringify(prev.payload).includes(PROF));
-    assert.ok(!io._reads.some((p) => p.endsWith('/History')));
+    assert.ok(!io._reads.some((p) => path.basename(p) === 'History'));
     assert.match(prev.honesty, /会话文件/);
   });
 
@@ -228,9 +229,8 @@ describe('profile path escape and fake directories', () => {
   const { isProfileDirName } = require('../src/shared/session-capture');
 
   it('does not follow a session filename that tries to escape the profile directory', () => {
-    const pathMod = require('path');
     const evilName = 'Session_../../../../secret/outside.snss';
-    const naive = pathMod.join(PROF, 'Sessions', evilName);
+    const naive = path.join(PROF, 'Sessions', evilName);
     const io = memoryIO({
       [PROF + '/Sessions/Session_ok']: sampleTwoWindows(),
       [naive]: sampleTwoWindows(),
@@ -246,19 +246,19 @@ describe('profile path escape and fake directories', () => {
     const origRead = io.readdir.bind(io);
     io.readdir = (p) => {
       const names = origRead(p);
-      if (String(p).endsWith('/Sessions') || String(p).endsWith('/Sessions/')) {
+      if (path.basename(p) === 'Sessions') {
         return [evilName, ...names];
       }
       return names;
     };
     const inside = (p) => {
-      const rel = pathMod.relative(PROF, pathMod.resolve(String(p)));
-      return rel === '' || (rel && !rel.startsWith('..') && !pathMod.isAbsolute(rel));
+      const rel = path.relative(PROF, path.resolve(String(p)));
+      return rel === '' || (rel && !rel.startsWith('..') && !path.isAbsolute(rel));
     };
     const files = listSessionFiles(PROF, io);
     assert.ok(files.every((f) => inside(f.path)), files.map((f) => f.path).join(','));
     assert.ok(!files.some((f) => f.path === naive || /outside/.test(f.path)));
-    assert.ok(files.some((f) => f.path.endsWith('/Sessions/Session_ok')));
+    assert.ok(files.some((f) => f.path === path.resolve(PROF, 'Sessions', 'Session_ok')));
     // copyLocked may read a temp copy outside the profile; that is expected.
     // The escaped session path must never be probed.
     assert.ok(!probed.some((p) => p === naive || String(p).includes('outside.snss')), 'probed escaped path: ' + probed.join(','));
@@ -329,7 +329,7 @@ describe('lock, truncation and mid-read race', () => {
       const buf = origRead(p);
       reads += 1;
       if (p === '/x/Session_racy' && reads === 1) {
-        const rec = io._store.get('/x/Session_racy');
+        const rec = io._store.get(path.resolve('/x/Session_racy'));
         rec.buf = complete;
         rec.size = complete.length;
         rec.mtime = 11;
@@ -359,13 +359,12 @@ describe('lock, truncation and mid-read race', () => {
       [PROF + '/Sessions/Session_1']: { buf: complete, mtime: 10 },
     });
     const origRead = io.readFile.bind(io);
-    const origSig = io.sig.bind(io);
     let n = 0;
     io.readFile = (p) => {
       const buf = origRead(p);
       if (String(p).includes('Session_1')) {
         n += 1;
-        const rec = io._store.get(PROF + '/Sessions/Session_1');
+        const rec = io._store.get(path.resolve(PROF, 'Sessions', 'Session_1'));
         rec.mtime = 10 + n;
         rec.size = rec.buf.length + n; // signature changes; content stays a valid complete file
       }

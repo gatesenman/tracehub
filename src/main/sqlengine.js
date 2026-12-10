@@ -4,6 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const initSqlJs = require('sql.js');
 const Database = require('better-sqlite3');
+const { dayKeyLocal } = require('./day-tz');
 
 let SQL = null;
 
@@ -25,6 +26,7 @@ function cleanParam(v) {
 class NativeDb {
   constructor(filePath) {
     this.raw = new Database(filePath);
+    this.raw.function('local_day', dayKeyLocal);
     this.raw.pragma('journal_mode = WAL');
     this.raw.pragma('synchronous = NORMAL');
     this._changes = 0;

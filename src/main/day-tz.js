@@ -1,21 +1,21 @@
 'use strict';
 
-// Calendar days for history repair are always Asia/Shanghai (CST, no DST).
-const DAY_TZ = 'Asia/Shanghai';
-
-function dayKeyShanghai(ms) {
-  return new Intl.DateTimeFormat('en-CA', {
-    timeZone: DAY_TZ,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).format(new Date(Number(ms)));
+// Calendar days match the Today and Timeline views in the system time zone.
+function dayKeyLocal(ms) {
+  const date = new Date(ms);
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${date.getFullYear()}-${month}-${day}`;
 }
 
-function dayBoundsShanghai(day) {
-  const start = Date.parse(String(day || '') + 'T00:00:00+08:00');
-  if (!Number.isFinite(start)) return null;
-  return { start, end: start + 86400000 };
+function dayBoundsLocal(day) {
+  if (typeof day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return null;
+  const date = new Date(`${day}T00:00:00`);
+  const start = date.getTime();
+  if (!Number.isFinite(start) || dayKeyLocal(start) !== day) return null;
+  date.setDate(date.getDate() + 1);
+  date.setHours(0, 0, 0, 0);
+  return { start, end: date.getTime() };
 }
 
-module.exports = { DAY_TZ, dayKeyShanghai, dayBoundsShanghai };
+module.exports = { dayKeyLocal, dayBoundsLocal };

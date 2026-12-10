@@ -4862,6 +4862,18 @@ async function init() {
     toast('已清除本机保存的密钥');
   };
   document.getElementById('cfgOpenExt').onclick = () => hub.openExtensionDir();
+  document.getElementById('cfgCheckUpdates').onclick = async (event) => {
+    const button = event.currentTarget;
+    button.disabled = true;
+    try {
+      await hub.checkForUpdate();
+    } catch {
+      toast('检查更新失败，请稍后重试');
+    } finally {
+      button.disabled = false;
+    }
+  };
+  document.getElementById('cfgAbout').onclick = () => hub.showAbout().catch(() => toast('无法打开关于对话框'));
   {
     const prep = document.getElementById('cfgPrepareExt');
     if (prep) prep.onclick = () => startGuidedExtensionInstall();

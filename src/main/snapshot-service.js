@@ -1,5 +1,7 @@
 'use strict';
 
+const { dayKeyLocal } = require('./day-tz');
+
 const path = require('path');
 const fs = require('fs');
 const { TabBridge } = require('./tab-bridge');
@@ -278,8 +280,7 @@ function registerSnapshotIpc({ ipcMain, store, config, getBridge, dialog, shell,
   });
 
   ipcMain.handle('eod:organize-history', async () => {
-    const { dayKeyShanghai } = require('./day-tz');
-    const day = dayKeyShanghai(Date.now());
+    const day = dayKeyLocal(Date.now());
     const sync = getSync && getSync();
     let syncError = '';
     if (sync && typeof sync.syncOnce === 'function') {

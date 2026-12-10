@@ -10,6 +10,11 @@ function memoryIO(files, { now = Date.now() } = {}) {
   const store = new Map();
   const written = new Map();
   const reads = [];
+  const resolve = (p) => path.resolve(p);
+  const directoryPrefix = (p) => {
+    const dir = resolve(p);
+    return dir.endsWith(path.sep) ? dir : dir + path.sep;
+  };
   const put = (map, p, v, extra) => {
     const buf = Buffer.isBuffer(v) ? v : (v && v.buf) ? v.buf : Buffer.from(String(v || ''));
     const rec = {
@@ -18,21 +23,21 @@ function memoryIO(files, { now = Date.now() } = {}) {
       locked: !!(v && v.locked),
       size: buf.length,
     };
-    map.set(p, rec);
+    map.set(resolve(p), rec);
   };
   for (const [p, v] of Object.entries(files || {})) put(store, p, v);
 
-  const lookup = (p) => store.get(p) || written.get(p);
+  const lookup = (p) => store.get(resolve(p)) || written.get(resolve(p));
   const hasPrefix = (p) => {
-    const prefix = p.endsWith('/') ? p : p + '/';
+    const prefix = directoryPrefix(p);
     for (const k of [...store.keys(), ...written.keys()]) {
-      if (k === p || k.startsWith(prefix)) return true;
+      if (k.startsWith(prefix)) return true;
     }
     return false;
   };
 
   return {
-    realpath: (p) => path.resolve(p),
+    realpath: resolve,
     lstat: (p) => ({ isSymbolicLink: () => false }),
     exists: (p) => !!lookup(p) || hasPrefix(p),
     readFile: (p) => {
@@ -44,11 +49,11 @@ function memoryIO(files, { now = Date.now() } = {}) {
     },
     writeFile: (p, b) => put(written, p, Buffer.from(b)),
     readdir: (p) => {
-      const prefix = p.endsWith('/') ? p : p + '/';
+      const prefix = directoryPrefix(p);
       const names = new Set();
       for (const k of store.keys()) {
         if (k.startsWith(prefix)) {
-          const name = k.slice(prefix.length).split('/')[0];
+          const name = k.slice(prefix.length).split(path.sep)[0];
           if (name) names.add(name);
         }
       }
@@ -60,22 +65,16 @@ function memoryIO(files, { now = Date.now() } = {}) {
       if (hasPrefix(p)) return { mtimeMs: now, mtime: new Date(now), size: 0, isDirectory: () => true };
       throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
     },
-    isDirectory: (p) => {
-      const prefix = p.endsWith('/') ? p : p + '/';
-      for (const k of [...store.keys(), ...written.keys()]) {
-        if (k.startsWith(prefix)) return true;
-      }
-      return false;
-    },
+    isDirectory: (p) => !lookup(p) && hasPrefix(p),
     mkdir: () => {},
-    rm: (p) => { written.delete(p); },
+    rm: (p) => { written.delete(resolve(p)); },
     tmpdir: () => '/tmp/tracehub-session-read-test',
     sleep: () => {},
     sig: (p) => {
       const f = lookup(p);
       return f ? `${f.mtime}:${f.size}` : null;
     },
-    lock: (p, on) => { const f = store.get(p); if (f) f.locked = !!on; },
+    lock: (p, on) => { const f = store.get(resolve(p)); if (f) f.locked = !!on; },
     _reads: reads,
     _store: store,
   };

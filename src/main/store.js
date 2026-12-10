@@ -3,6 +3,7 @@
 const path = require('path');
 const { openPersistentDatabase, persist, queryAll } = require('./sqlengine');
 const { migrateSnapshotTables } = require('./snapshot-store');
+const { dayKeyLocal: dayKey, dayBoundsLocal } = require('./day-tz');
 
 // Unified store persisted as a single SQLite file in the app's user data dir.
 class Store {
@@ -273,24 +274,20 @@ class Store {
   // Return distinct day buckets (local time) that have visits, newest first.
   // Aggregated in SQL so huge histories never materialize in JS memory.
   listDays() {
-    const tzOff = -new Date().getTimezoneOffset() * 60000;
     const rows = queryAll(
       this.db,
-      `SELECT CAST((visit_time + ?) / 86400000 AS INTEGER) AS d, COUNT(*) AS c
+      `SELECT local_day(visit_time) AS day, COUNT(*) AS count
          FROM visits WHERE hidden IS NULL OR hidden = 0
-        GROUP BY d ORDER BY d DESC`,
-      [tzOff]
+        GROUP BY day ORDER BY day DESC`
     );
-    return rows.map((r) => ({
-      day: dayKey(Number(r.d) * 86400000 - tzOff + 43200000),
-      count: Number(r.c),
-    }));
+    return rows;
   }
 
   // Return the timeline for a given day (YYYY-MM-DD), grouped by hour+domain.
   timelineForDay(day, browser = null) {
-    const dayStart = new Date(`${day}T00:00:00`).getTime();
-    const params = [dayStart, dayStart + 86400000];
+    const bounds = dayBoundsLocal(day);
+    if (!bounds) return [];
+    const params = [bounds.start, bounds.end];
     let where = `v.visit_time >= ? AND v.visit_time < ? AND ${NOT_HIDDEN}`;
     if (browser) {
       where += ' AND v.browser = ?';
@@ -434,19 +431,14 @@ class Store {
     if (!totals || !Number(totals.visits)) return null;
 
     // Per-day counts over the trend window (local days).
-    const tzOff = -new Date().getTimezoneOffset() * 60000;
     const since = Date.now() - trendDays * 86400000;
-    const trendRows = queryAll(
+    const trend = queryAll(
       this.db,
-      `SELECT CAST((visit_time + ?) / 86400000 AS INTEGER) AS d, COUNT(*) AS c
+      `SELECT local_day(visit_time) AS day, COUNT(*) AS count
          FROM visits WHERE ${cond} AND visit_time >= ?
-        GROUP BY d ORDER BY d ASC`,
-      [tzOff, ...params, since]
+        GROUP BY day ORDER BY day ASC`,
+      [...params, since]
     );
-    const trend = trendRows.map((r) => ({
-      day: dayKey(Number(r.d) * 86400000 - tzOff + 43200000),
-      count: Number(r.c),
-    }));
 
     const topPages = queryAll(
       this.db,
@@ -927,7 +919,8 @@ class Store {
 
   // Top visited pages of a given local day (for "memory lane").
   dayHighlights(day, limit = 3) {
-    const dayStart = new Date(`${day}T00:00:00`).getTime();
+    const bounds = dayBoundsLocal(day);
+    if (!bounds) return [];
     const rows = queryAll(
       this.db,
       `SELECT v.url, v.title, COUNT(*) AS n, m.favicon
@@ -938,7 +931,7 @@ class Store {
         GROUP BY v.url
         ORDER BY n DESC, MAX(v.visit_time) DESC
         LIMIT ?`,
-      [dayStart, dayStart + 86400000, limit]
+      [bounds.start, bounds.end, limit]
     );
     return rows.map((r) => ({
       url: r.url,
@@ -1318,15 +1311,6 @@ function domainOf(url) {
 
 function syncCursorKey(browser, profile) {
   return `syncCursor:${JSON.stringify([String(browser || ''), String(profile || '')])}`;
-}
-
-// Local-time day key YYYY-MM-DD.
-function dayKey(ms) {
-  const d = new Date(ms);
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
 }
 
 module.exports = { Store, domainOf, dayKey, NOISE_URL_RE };

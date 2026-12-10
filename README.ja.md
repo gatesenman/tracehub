@@ -42,7 +42,7 @@ TraceHub（拾迹）はローカル優先の Electron デスクトップアプ�
 
 ## 動作環境
 
-ソースから動かすには Node.js 18+（推奨は 20）。構成：Electron 31（メインプロセス + contextIsolation。レンダラはネイティブ JS）、ローカル統合データベース向けの better-sqlite3、ロックされたブラウザ履歴の読み取り（WAL 結合を含む）向けの sql.js、任意の OpenAI 互換 Chat Completions、公式の tabs / windows / tabGroups API を使うコンパニオンの Chrome / Edge Manifest V3 拡張。
+ソースから動かすには Node.js 22.12 以降（推奨は 24 LTS）。構成：Electron 31（メインプロセス + contextIsolation。レンダラはネイティブ JS）、ローカル統合データベース向けの better-sqlite3、ロックされたブラウザ履歴の読み取り（WAL 結合を含む）向けの sql.js、任意の OpenAI 互換 Chat Completions、公式の tabs / windows / tabGroups API を使うコンパニオンの Chrome / Edge Manifest V3 拡張。
 
 ## インストール
 
@@ -95,9 +95,9 @@ Issue とプルリクエストを歓迎します。リポジトリに CONTRIBUTI
 
 ## 版本检查与更新
 
-- **当前版本**：见本仓库 `package.json` / `VERSION` / 应用关于对话框中的版本号。
-- **检查最新版**：打开 [GitHub Releases](https://github.com/gatesenman/tracehub/releases/latest)，或在桌面应用中使用 **帮助 → 检查更新…**（若提供）。
-- **在线更新**：桌面安装版可从关于/帮助入口下载最新 Release 安装包并打开安装；库与 CLI 请使用对应包管理器或 `git pull` 后按文档重新安装。
+- **当前版本**：见本仓库 `package.json` 或应用的 **设置 → 系统 → 关于 TraceHub**。
+- **检查更新**：在支持此入口的版本中，打开 **设置 → 系统 → 检查更新…**。也可以直接访问 [GitHub Releases](https://github.com/gatesenman/tracehub/releases/latest)。
+- **下载新版**：应用通过默认浏览器打开适用的 Windows 安装包或便携版下载，其他平台可查看发布页。下载完成后按所用版本手动更新。
 - **命令行检查（可选）**：
 
 ```bash
