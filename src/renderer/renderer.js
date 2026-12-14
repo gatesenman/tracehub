@@ -584,6 +584,8 @@ async function loadDays() {
   const todayKey = dayKeyLocal(new Date());
   const yesterdayKey = dayKeyLocal(new Date(Date.now() - 86400000));
   const maxCount = Math.max(...days.map((d) => d.count), 1);
+  const initialDay = !state.currentDay;
+  if (initialDay) state.currentDay = days[0].day;
   let lastMonth = '';
   for (const d of days) {
     const month = d.day.slice(0, 7);
@@ -613,7 +615,7 @@ async function loadDays() {
     if (d.day === state.currentDay) item.classList.add('active');
     list.appendChild(item);
   }
-  if (!state.currentDay && days.length) selectDay(days[0].day);
+  if (initialDay && state.mode === 'timeline') selectDay(state.currentDay);
 }
 
 async function selectDay(day) {
@@ -2163,18 +2165,26 @@ async function showToday() {
   header.appendChild(headerActions);
   document.getElementById('summaryBox').classList.add('hidden');
   const yKey = dayKeyLocal(new Date(Date.now() - 86400000));
-  const [stats, yStats, tl, readLater, revisits] = await Promise.all([
+  const data = await Promise.all([
     hub.statsForDay(day, state.browserFilter || null),
     hub.statsForDay(yKey, state.browserFilter || null),
     hub.timelineForDay(day, state.browserFilter || null),
     hub.listReadLater(false),
     hub.revisitInsights(),
-  ]);
+  ]).catch((error) => {
+    console.error('today dashboard load failed', error);
+    return null;
+  });
   if (state.mode !== 'today') return;
+  const body = document.getElementById('contentBody');
+  if (!data) {
+    body.replaceChildren(emptyState('sun', '无法加载今日记录', '重试', showToday));
+    return;
+  }
+  const [stats, yStats, tl, readLater, revisits] = data;
   state.lastTimeline = { day, tl };
   document.getElementById('btnDaySummary').classList.toggle('active', state.summaryDay === day);
   renderStats(stats);
-  const body = document.getElementById('contentBody');
   body.innerHTML = '';
   if (state.daySyncBanner && state.daySyncBanner.day === day) {
     body.appendChild(el('p', state.daySyncBanner.error ? 'warn day-sync-banner' : 'muted day-sync-banner', state.daySyncBanner.text));
@@ -5063,9 +5073,6 @@ async function init() {
   document.getElementById('expJson').onclick = () => doExport('json');
 
   setupSnapshots();
-  await maybeOnboard();
-  await maybePromptLiveTabPermission();
-  await setupBrowserFilter();
 
   let refreshTimer = null;
   hub.onHistoryUpdated(() => {
@@ -5088,12 +5095,19 @@ async function init() {
 
   const chip = document.getElementById('bridgeChip');
   if (chip) chip.onclick = () => switchTab('snapshots');
-  await updateBridgeChip();
   setInterval(() => { updateBridgeChip().catch(() => {}); }, 15000);
 
-  await loadDays();
-  // Default landing: 今日 (user can switch to 时间树).
+  // Open the dashboard before waiting for first-run prompts or bridge polling.
   switchTab('today');
+  await Promise.all([
+    loadDays(),
+    setupBrowserFilter(),
+    updateBridgeChip(),
+    maybeOnboard().then(maybePromptLiveTabPermission),
+  ]);
 }
 
-init();
+init().catch((error) => {
+  console.error('renderer init failed', error);
+  toast('部分启动内容加载失败，请稍后重试。');
+});
