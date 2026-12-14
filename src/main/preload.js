@@ -33,6 +33,7 @@ contextBridge.exposeInMainWorld('api', {
   exportData: (format) => ipcRenderer.invoke('export:data', format),
   organize: (limit) => ipcRenderer.invoke('organize:run', limit),
   listCategories: () => ipcRenderer.invoke('categories:list'),
+  categoryVisits: (category, browser) => ipcRenderer.invoke('categories:visits', { category, browser }),
   daySummary: (day) => ipcRenderer.invoke('summary:day', day),
   listBookmarks: () => ipcRenderer.invoke('bookmarks:list'),
   addBookmark: (item) => ipcRenderer.invoke('bookmarks:add', item),
