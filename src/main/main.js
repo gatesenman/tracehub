@@ -58,11 +58,13 @@ const APP_TITLE = '拾迹 TraceHub';
 // starting a second process fighting over the same database.
 if (!app.requestSingleInstanceLock()) {
   app.quit();
-} else {
-  app.on('second-instance', (_event, argv) => {
-    if (!argv.includes('--hidden')) showMainWindow();
-  });
+  // quit() can finish asynchronously. Never bootstrap a second process.
+  return;
 }
+
+app.on('second-instance', (_event, argv) => {
+  if (!argv.includes('--hidden')) showMainWindow();
+});
 
 let mainWindow = null;
 let mainWindowReady = false;
