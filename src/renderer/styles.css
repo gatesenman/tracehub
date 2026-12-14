@@ -122,9 +122,6 @@ body {
   border-bottom: 1px solid var(--border);
 }
 
-.brand { display: flex; align-items: center; gap: 10px; font-weight: 600; white-space: nowrap; letter-spacing: 0.3px; }
-.logo { flex-shrink: 0; }
-
 .search { flex: 1; display: flex; gap: 8px; }
 .search input {
   flex: 1;
