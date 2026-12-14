@@ -313,7 +313,7 @@ async function toggleStar(item, starEl) {
 }
 
 // Rich entry card: favicon + title + description/summary + keyword chips.
-function entryRow(item, { rich = true } = {}) {
+function entryRow(item, { rich = true, showDate = false } = {}) {
   const row = el('div', 'entry');
   row.dataset.url = item.url;
   row.draggable = true;
@@ -348,7 +348,8 @@ function entryRow(item, { rich = true } = {}) {
     main.appendChild(vc);
   }
   const meta = el('span', 'entry-meta');
-  meta.appendChild(el('span', 'time', fmtTime(item.visitTime)));
+  const time = fmtTime(item.visitTime);
+  meta.appendChild(el('span', 'time', showDate ? `${dayKeyLocal(new Date(item.visitTime))} ${time}` : time));
   const dwell = item.dwellSumMs != null ? item.dwellSumMs : item.dwellMs;
   if (rich && dwell != null) {
     const eng = item.engaged;
@@ -997,21 +998,22 @@ async function showCategory(category) {
   state.currentCategory = category;
   document.querySelectorAll('#catsList .cat-item').forEach((n) =>
     n.classList.toggle('active', n.dataset.category === category));
-  const results = await hub.searchBasic('', state.browserFilter || null);
+  const browser = state.browserFilter;
+  const results = await hub.categoryVisits(category, browser || null);
+  if (state.mode !== 'category' || state.currentCategory !== category || state.browserFilter !== browser) return;
   const header = document.getElementById('contentHeader');
   header.innerHTML = '';
   header.appendChild(withIcon(el('span'), 'tag', ` 分类: ${category}`));
   document.getElementById('summaryBox').classList.add('hidden');
   document.getElementById('statsBox').classList.add('hidden');
-  const filtered = results.filter((r) => r.category === category);
-  header.appendChild(el('span', 'sub', `${filtered.length} 条` + (state.browserFilter ? '（已筛选）' : '')));
+  header.appendChild(el('span', 'sub', `${results.length} 条` + (browser ? '（已筛选）' : '')));
   const body = document.getElementById('contentBody');
   body.innerHTML = '';
-  if (filtered.length === 0) {
+  if (results.length === 0) {
     body.appendChild(el('div', 'empty', '该分类暂无记录'));
     return;
   }
-  for (const item of filtered) body.appendChild(entryRow(item));
+  for (const item of results) body.appendChild(entryRow(item, { showDate: true }));
 }
 
 // ------------------------- 收藏夹管理（目录 + 卡片） -----------------------

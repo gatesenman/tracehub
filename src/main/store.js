@@ -4,6 +4,7 @@ const path = require('path');
 const { openPersistentDatabase, persist, queryAll } = require('./sqlengine');
 const { migrateSnapshotTables } = require('./snapshot-store');
 const { dayKeyLocal: dayKey, dayBoundsLocal } = require('./day-tz');
+const { collapseDailyVisits } = require('./daily-visits');
 
 // Unified store persisted as a single SQLite file in the app's user data dir.
 class Store {
@@ -410,7 +411,7 @@ class Store {
       .map(([domain, count]) => ({ domain, count }));
     return {
       visits: items.length,
-      distinctUrls: new Set(items.map((i) => i.url)).size,
+      distinctUrls: collapseDailyVisits(items).length,
       distinctDomains: domains.size,
       topDomains: top,
     };
@@ -1110,6 +1111,17 @@ class Store {
         ORDER BY count DESC`
     );
     return rows.map((r) => ({ category: r.category, count: Number(r.count) }));
+  }
+
+  categoryVisits(category, browser = null, limit = 500) {
+    const params = [category];
+    let where = `c.category = ? AND ${NOT_HIDDEN}`;
+    if (browser) {
+      where += ' AND v.browser = ?';
+      params.push(browser);
+    }
+    const rows = queryAll(this.db, `${SELECT_ITEMS} WHERE ${where}`, params);
+    return collapseDailyVisits(rows.map(rowToItem)).slice(0, limit);
   }
 
   // Ontology model of browsing behaviour: topics, sites, keywords, time patterns.

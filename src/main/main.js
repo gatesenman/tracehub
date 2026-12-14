@@ -8,6 +8,7 @@ const { runSelfTest, writeReport, defaultReportPath, defaultSelfTestUserData } =
 const { registerGatesenmanUpdates } = require('./gatesenmanUpdateBridge.cjs');
 
 const { Store, NOISE_URL_RE } = require('./store');
+const { collapseDailyVisits } = require('./daily-visits');
 const { Config } = require('./config');
 const { SyncEngine } = require('./sync');
 const { Enricher } = require('./enricher');
@@ -575,6 +576,8 @@ function registerIpc() {
   });
 
   ipcMain.handle('categories:list', async () => store.listCategories());
+  ipcMain.handle('categories:visits', async (_e, { category, browser }) =>
+    store.categoryVisits(category, browser || null));
 
   ipcMain.handle('summary:day', async (_e, day) => {
     const items = store.timelineForDay(day);
@@ -1025,9 +1028,9 @@ function dedupeByUrl(items) {
 }
 
 // Group flat visit items into a day -> hour -> domain tree for the UI.
-// Repeated visits to the same URL are collapsed into one entry with a count.
+// Display each page under the hour when it was first opened.
 function buildTimeline(items) {
-  const deduped = dedupeByUrl(items);
+  const deduped = collapseDailyVisits(items);
   const hours = new Map();
   for (const it of deduped) {
     const d = new Date(it.visitTime);
