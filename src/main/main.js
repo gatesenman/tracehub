@@ -59,10 +59,16 @@ const APP_TITLE = '拾迹 TraceHub';
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
-  app.on('second-instance', () => showMainWindow());
+  app.on('second-instance', (_event, argv) => {
+    if (!argv.includes('--hidden')) showMainWindow();
+  });
 }
 
 let mainWindow = null;
+let mainWindowReady = false;
+let ipcReady = false;
+let showRequested = false;
+const pendingWindowActions = new Set();
 let store = null;
 let config = null;
 let sync = null;
@@ -73,13 +79,13 @@ let tray = null;
 let quitting = false;
 let tabBridge = null;
 
-function createWindow(hidden = false) {
-  mainWindow = new BrowserWindow({
+function createWindow(retry = true) {
+  const win = new BrowserWindow({
     width: 1280,
     height: 840,
     minWidth: 960,
     minHeight: 600,
-    show: !hidden,
+    show: false,
     title: APP_TITLE,
     backgroundColor: '#0f1115',
     icon: path.join(__dirname, '..', '..', 'assets', 'icon.png'),
@@ -89,37 +95,63 @@ function createWindow(hidden = false) {
       nodeIntegration: false,
     },
   });
-  mainWindow.removeMenu();
+  mainWindow = win;
+  mainWindowReady = false;
+  win.removeMenu();
   // Coming back to the app is the moment fresh data matters most — but
   // throttled, so rapidly showing/hiding the window doesn't pile up syncs.
   let lastFocusSync = 0;
-  mainWindow.on('focus', () => {
+  win.on('focus', () => {
     if (!sync) return;
     const now = Date.now();
     if (now - lastFocusSync < 20000) return;
     lastFocusSync = now;
     sync.syncOnce(false);
   });
-  mainWindow.on('minimize', (e) => {
+  win.on('minimize', (e) => {
     if (config.get().minimizeToTray) {
       e.preventDefault();
-      mainWindow.hide();
+      win.hide();
     }
   });
-  if (process.env.BHH_DEBUG) mainWindow.webContents.openDevTools({ mode: 'detach' });
-  mainWindow.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
   // Closing the window hides to tray (configurable) so global shortcut / sync
   // keep working; when close-to-tray is off, closing quits the app.
-  mainWindow.on('close', (e) => {
+  win.on('close', (e) => {
     if (quitting) return;
     if (config.get().closeToTray !== false) {
       e.preventDefault();
-      mainWindow.hide();
+      win.hide();
     } else {
       quitting = true;
       app.quit();
     }
   });
+  if (process.env.BHH_DEBUG) win.webContents.openDevTools({ mode: 'detach' });
+  function handleLoadFailure(error) {
+    if (quitting || win.isDestroyed()) return;
+    console.error('main window load failed', error);
+    win.webContents.removeListener('render-process-gone', onRendererGone);
+    win.destroy();
+    if (retry) {
+      createWindow(false);
+      return;
+    }
+    pendingWindowActions.clear();
+    dialog.showErrorBox(APP_TITLE, '无法加载主窗口，请从托盘重新打开。');
+  }
+  const onRendererGone = (_event, details) => handleLoadFailure(details.reason);
+  win.webContents.once('render-process-gone', onRendererGone);
+  // Wait for both the first frame and page scripts so queued actions reach
+  // the renderer after its IPC listeners are installed.
+  const firstPaint = new Promise((resolve) => win.once('ready-to-show', resolve));
+  Promise.all([firstPaint, win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'))])
+    .then(() => {
+      if (win.isDestroyed()) return;
+      win.webContents.removeListener('render-process-gone', onRendererGone);
+      mainWindowReady = true;
+      showMainWindow();
+    })
+    .catch(handleLoadFailure);
 }
 
 // Register/unregister the app as an OS login item. Only meaningful for the
@@ -139,14 +171,23 @@ function applyAutoLaunch() {
   });
 }
 
-function showMainWindow() {
+function showMainWindow(action) {
+  if (quitting) return;
+  if (action) pendingWindowActions.add(action);
+  if (!ipcReady) {
+    showRequested = true;
+    return;
+  }
   if (!mainWindow || mainWindow.isDestroyed()) {
     createWindow();
     return;
   }
+  if (!mainWindowReady) return;
   if (mainWindow.isMinimized()) mainWindow.restore();
   mainWindow.show();
   mainWindow.focus();
+  for (const channel of pendingWindowActions) mainWindow.webContents.send(channel);
+  pendingWindowActions.clear();
 }
 
 function createTray() {
@@ -163,7 +204,7 @@ function refreshTrayMenu() {
   tray.setToolTip(paused ? `${APP_TITLE} · 暂停中（至 ${new Date(until).toLocaleTimeString('zh-CN')}）` : APP_TITLE);
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: '显示主窗口', click: () => showMainWindow() },
-    { label: '快速搜索 (Alt+Space)', click: () => { showMainWindow(); mainWindow.webContents.send('focus:search'); } },
+    { label: '快速搜索 (Alt+Space)', click: () => showMainWindow('focus:search') },
     { type: 'separator' },
     paused
       ? { label: `恢复记录（暂停至 ${new Date(until).toLocaleTimeString('zh-CN')}）`, click: () => privacyResume() }
@@ -219,7 +260,7 @@ function maybeWeeklyNotify() {
     title: '本周阅读摘要',
     body: `过去 7 天你浏览了 ${stats.totalVisits} 次、${stats.distinctUrls} 个网页。常去：${top}。点击查看完整报告。`,
   });
-  n.on('click', () => { showMainWindow(); mainWindow.webContents.send('open:report'); });
+  n.on('click', () => showMainWindow('open:report'));
   n.show();
   store.setMeta('weeklyNotifiedAt', weekKey);
 }
@@ -417,14 +458,13 @@ async function bootstrap() {
   }
 
   registerIpc();
+  ipcReady = true;
   const startHidden = process.argv.includes('--hidden') || !!config.get().startMinimized;
-  createWindow(startHidden);
   createTray();
+  // Login and start-in-tray launches create the renderer on first use.
+  if (!startHidden || showRequested) showMainWindow();
   applyAutoLaunch();
-  globalShortcut.register('Alt+Space', () => {
-    showMainWindow();
-    mainWindow.webContents.send('focus:search');
-  });
+  globalShortcut.register('Alt+Space', () => showMainWindow('focus:search'));
   setTimeout(() => { try { maybeWeeklyNotify(); } catch (e) { /* ignore */ } }, 15000);
   // Daily automatic backup: shortly after launch, then every 6 hours.
   setTimeout(() => { try { runBackup(false); } catch (e) { /* ignore */ } }, 30000);
@@ -1019,7 +1059,7 @@ app.on('window-all-closed', () => {
 });
 
 app.on('activate', () => {
-  if (BrowserWindow.getAllWindows().length === 0) createWindow();
+  if (ipcReady && (!mainWindow || mainWindow.isDestroyed())) showMainWindow();
 });
 
 app.on('before-quit', () => {
